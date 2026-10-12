@@ -46,7 +46,7 @@ def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dic
 
 
 @router.get("", response_model=list[ProjectOut])
-def list_projects(user: User = Depends(current_user), db: Session = Depends(get_session)) -> list[ProjectOut]:
+def list_projects(user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[ProjectOut]:
     stmt = select(Project).order_by(Project.created_at.desc())
     if user.role != "admin":
         stmt = stmt.where(Project.owner_id == user.id)
@@ -58,7 +58,7 @@ def list_projects(user: User = Depends(current_user), db: Session = Depends(get_
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
-def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_session)) -> ProjectOut:
+def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> ProjectOut:
     p = Project(owner_id=user.id, name=body.name, description=body.description, ai_enabled=body.ai_enabled,
                 settings=validate_settings(body.settings))
     db.add(p)
@@ -71,7 +71,7 @@ def create_project(body: ProjectIn, user: User = Depends(current_user), db: Sess
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
-def get_project(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> ProjectOut:
+def get_project(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> ProjectOut:
     p = owned_project(project_id, user, db)
     latest = latest_scans(db, [p.id]).get(p.id)
     return project_out(db, p, latest)
@@ -79,7 +79,7 @@ def get_project(project_id: str, user: User = Depends(current_user), db: Session
 
 @router.patch("/{project_id}", response_model=ProjectOut)
 def update_project(project_id: str, body: ProjectPatch, user: User = Depends(current_user),
-                   db: Session = Depends(get_session)) -> ProjectOut:
+                   db: Session = Depends(get_session, scope="function")) -> ProjectOut:
     p = owned_project(project_id, user, db)
     if body.name is not None:
         p.name = body.name.strip()
@@ -99,7 +99,7 @@ def update_project(project_id: str, body: ProjectPatch, user: User = Depends(cur
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
-                   db: Session = Depends(get_session)) -> None:
+                   db: Session = Depends(get_session, scope="function")) -> None:
     p = owned_project(project_id, user, db)
     scan_ids = list(db.scalars(select(Scan.id).where(Scan.project_id == p.id)))
     db.delete(p)
@@ -110,7 +110,7 @@ def delete_project(project_id: str, user: User = Depends(current_user), ctx: App
 
 @router.get("/{project_id}/scans", response_model=Page[ScanSummary])
 def list_scans(project_id: str, limit: int = 20, offset: int = 0, user: User = Depends(current_user),
-               db: Session = Depends(get_session)) -> Page[ScanSummary]:
+               db: Session = Depends(get_session, scope="function")) -> Page[ScanSummary]:
     p = owned_project(project_id, user, db)
     limit = max(1, min(limit, 100))
     total = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0
@@ -127,7 +127,7 @@ async def create_scan(
     audit: bool = Form(default=False),
     user: User = Depends(current_user),
     ctx: AppContext = Depends(get_ctx),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_session, scope="function"),
 ) -> ScanDetail:
     """Upload a ZIP of a Python code base; analysis runs in the background."""
     p = owned_project(project_id, user, db)
@@ -164,7 +164,7 @@ async def create_scan(
 
 
 @router.get("/{project_id}/fixed")
-def fixed_findings(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> list[dict]:
+def fixed_findings(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[dict]:
     """Findings that disappeared in a later scan, with time-to-fix."""
     p = owned_project(project_id, user, db)
     rows = db.scalars(select(FindingState).where(FindingState.project_id == p.id, FindingState.status == "fixed")

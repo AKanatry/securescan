@@ -37,7 +37,7 @@ def _throttle(ctx: AppContext, request: Request, scope: str, extra: str = "") ->
 
 @router.post("/register", response_model=TokenOut, status_code=201)
 def register(body: RegisterIn, request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
-             db: Session = Depends(get_session)) -> TokenOut:
+             db: Session = Depends(get_session, scope="function")) -> TokenOut:
     if not ctx.settings.registration_open and db.scalar(select(func.count()).select_from(User)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "registration is closed")
     _throttle(ctx, request, "register")
@@ -57,7 +57,7 @@ def register(body: RegisterIn, request: Request, response: Response, ctx: AppCon
 
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
-          db: Session = Depends(get_session)) -> TokenOut:
+          db: Session = Depends(get_session, scope="function")) -> TokenOut:
     email = body.email.strip().lower()
     _throttle(ctx, request, "login", email)
     user = db.scalar(select(User).where(User.email == email))
@@ -73,7 +73,7 @@ def login(body: LoginIn, request: Request, response: Response, ctx: AppContext =
 
 @router.post("/refresh", response_model=TokenOut)
 def refresh(request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
-            db: Session = Depends(get_session)) -> TokenOut:
+            db: Session = Depends(get_session, scope="function")) -> TokenOut:
     if request.headers.get(CSRF_HEADER) != "securescan":  # forces a CORS preflight for cross-site callers
         raise HTTPException(status.HTTP_403_FORBIDDEN, "missing anti-CSRF header")
     token = request.cookies.get(COOKIE)
@@ -101,7 +101,7 @@ def refresh(request: Request, response: Response, ctx: AppContext = Depends(get_
 
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
-           db: Session = Depends(get_session)) -> Response:
+           db: Session = Depends(get_session, scope="function")) -> Response:
     if request.headers.get(CSRF_HEADER) != "securescan":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "missing anti-CSRF header")
     token = request.cookies.get(COOKIE)

@@ -16,6 +16,10 @@ def _dedupe_steps(steps: list[TraceStep]) -> list[TraceStep]:
     for s in steps:
         if out and out[-1].kind == s.kind and out[-1].location == s.location and out[-1].message == s.message:
             continue
+        # `x = request.args[...]` yields a source step and a "flows into x" step for the very same statement
+        if (out and s.kind == "assign" and out[-1].kind in {"source", "assign"}
+                and out[-1].location.file == s.location.file and out[-1].location.line == s.location.line):
+            continue
         out.append(s)
     return out
 

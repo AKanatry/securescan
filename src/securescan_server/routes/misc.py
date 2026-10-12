@@ -52,7 +52,7 @@ def playground(body: SnippetIn, user: User = Depends(current_user), ctx: AppCont
 
 
 @router.get("/api/dashboard", response_model=DashboardOut)
-def dashboard(user: User = Depends(current_user), db: Session = Depends(get_session)) -> DashboardOut:
+def dashboard(user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> DashboardOut:
     stmt = select(Project)
     if user.role != "admin":
         stmt = stmt.where(Project.owner_id == user.id)
@@ -118,7 +118,7 @@ def healthz() -> dict:
 
 
 @router.get("/readyz", include_in_schema=False)
-def readyz(db: Session = Depends(get_session)) -> dict:
+def readyz(db: Session = Depends(get_session, scope="function")) -> dict:
     db.execute(text("SELECT 1"))
     return {"status": "ready"}
 

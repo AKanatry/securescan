@@ -41,7 +41,7 @@ def get_session(ctx: AppContext = Depends(get_ctx)) -> Iterator[Session]:
 def current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     ctx: AppContext = Depends(get_ctx),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_session, scope="function"),
 ) -> User:
     unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "authentication required",
                                  headers={"WWW-Authenticate": "Bearer"})

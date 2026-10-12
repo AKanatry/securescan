@@ -53,14 +53,14 @@ def to_detail(db: Session, rec: FindingRecord) -> FindingDetail:
 
 
 @router.get("/{finding_id}", response_model=FindingDetail)
-def get_finding(finding_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> FindingDetail:
+def get_finding(finding_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> FindingDetail:
     rec, _ = owned_finding(finding_id, user, db)
     return to_detail(db, rec)
 
 
 @router.post("/{finding_id}/triage", response_model=FindingDetail)
 def triage(finding_id: str, body: TriageIn, user: User = Depends(current_user),
-           db: Session = Depends(get_session)) -> FindingDetail:
+           db: Session = Depends(get_session, scope="function")) -> FindingDetail:
     rec, project = owned_finding(finding_id, user, db)
     try:
         set_triage(db, project.id, rec.fingerprint, body.status, body.note, user.id)
@@ -104,7 +104,7 @@ def build_context(ctx: AppContext, rec: FindingRecord) -> tuple[FindingContext, 
 
 @router.post("/{finding_id}/explain", response_model=FindingDetail)
 def explain(finding_id: str, body: ExplainRequest | None = None, user: User = Depends(current_user),
-            ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session)) -> FindingDetail:
+            ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> FindingDetail:
     rec, project = owned_finding(finding_id, user, db)
     body = body or ExplainRequest()
     if rec.ai is not None and not body.regenerate:
@@ -140,7 +140,7 @@ def explain(finding_id: str, body: ExplainRequest | None = None, user: User = De
 
 @router.post("/{finding_id}/verify-fix", response_model=FindingDetail)
 def verify(finding_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
-           db: Session = Depends(get_session)) -> FindingDetail:
+           db: Session = Depends(get_session, scope="function")) -> FindingDetail:
     rec, project = owned_finding(finding_id, user, db)
     fix = (rec.ai or {}).get("fixed_code")
     if not fix:

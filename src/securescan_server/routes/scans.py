@@ -42,13 +42,13 @@ def scan_detail(db: Session, scan: Scan) -> ScanDetail:
 
 
 @router.get("/{scan_id}", response_model=ScanDetail)
-def get_scan(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> ScanDetail:
+def get_scan(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> ScanDetail:
     return scan_detail(db, owned_scan(scan_id, user, db))
 
 
 @router.post("/{scan_id}/cancel", status_code=202)
 def cancel_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
-                db: Session = Depends(get_session)) -> dict:
+                db: Session = Depends(get_session, scope="function")) -> dict:
     scan = owned_scan(scan_id, user, db)
     if scan.status not in {"queued", "running"}:
         raise HTTPException(409, f"scan is already {scan.status}")
@@ -58,7 +58,7 @@ def cancel_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContex
 
 @router.delete("/{scan_id}", status_code=204)
 def delete_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
-                db: Session = Depends(get_session)) -> None:
+                db: Session = Depends(get_session, scope="function")) -> None:
     scan = owned_scan(scan_id, user, db)
     if scan.status in {"queued", "running"}:
         raise HTTPException(409, "cancel the scan before deleting it")
@@ -89,7 +89,7 @@ def list_findings(
     limit: int = 50,
     offset: int = 0,
     user: User = Depends(current_user),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_session, scope="function"),
 ) -> Page[FindingListItem]:
     owned_scan(scan_id, user, db)
     conds = [FindingRecord.scan_id == scan_id]
@@ -121,7 +121,7 @@ def list_findings(
 
 
 @router.get("/{scan_id}/files")
-def list_files(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> list[dict]:
+def list_files(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[dict]:
     """Files with at least one active finding, plus finding counts per file (drives the file tree)."""
     owned_scan(scan_id, user, db)
     rows = db.execute(
@@ -145,7 +145,7 @@ def safe_source_path(base: Path, rel: str) -> Path:
 
 @router.get("/{scan_id}/source")
 def get_source(scan_id: str, path: str = Query(max_length=1000), user: User = Depends(current_user),
-               ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session)) -> dict:
+               ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> dict:
     owned_scan(scan_id, user, db)
     base = ctx.settings.sources_dir / scan_id
     target = safe_source_path(base, path)
@@ -167,7 +167,7 @@ def get_source(scan_id: str, path: str = Query(max_length=1000), user: User = De
 
 @router.get("/{scan_id}/export")
 def export_scan(scan_id: str, format: str = Query(default="sarif", pattern="^(sarif|json|csv)$"),
-                user: User = Depends(current_user), db: Session = Depends(get_session)) -> Response:
+                user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> Response:
     scan = owned_scan(scan_id, user, db)
     recs = list(db.scalars(select(FindingRecord).where(FindingRecord.scan_id == scan_id,
                                                        FindingRecord.status.in_(["open", "confirmed"]))
