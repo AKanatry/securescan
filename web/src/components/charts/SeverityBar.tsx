@@ -29,7 +29,7 @@ export function SeverityBar({
       <div
         className="sevbar-track"
         style={{ height }}
-        role="img"
+        role={onSelect && total > 0 ? "group" : "img"}
         aria-label={
           total === 0 ? "No findings" : SEVERITIES.map((s) => `${counts[s] ?? 0} ${s}`).join(", ")
         }
@@ -37,30 +37,37 @@ export function SeverityBar({
         {total === 0 ? (
           <span className="sevbar-empty" />
         ) : (
-          segs.map((s, i) => (
-            <button
-              key={s}
-              type="button"
-              className="sevbar-seg"
-              data-active={hover === s || undefined}
-              style={{
+          segs.map((s, i) => {
+            const common = {
+              className: "sevbar-seg",
+              "data-active": hover === s || undefined,
+              style: {
                 flexGrow: counts[s] ?? 0,
                 background: SEVERITY_META[s].color,
                 borderTopLeftRadius: i === 0 ? 4 : 0,
                 borderBottomLeftRadius: i === 0 ? 4 : 0,
                 borderTopRightRadius: i === segs.length - 1 ? 4 : 0,
                 borderBottomRightRadius: i === segs.length - 1 ? 4 : 0,
-              }}
-              onMouseEnter={() => setHover(s)}
-              onMouseLeave={() => setHover(null)}
-              onFocus={() => setHover(s)}
-              onBlur={() => setHover(null)}
-              onClick={() => onSelect?.(s)}
-              aria-label={`${counts[s]} ${s} findings`}
-              title={`${SEVERITY_META[s].label}: ${counts[s]}`}
-              tabIndex={onSelect ? 0 : -1}
-            />
-          ))
+              } as React.CSSProperties,
+              onMouseEnter: () => setHover(s),
+              onMouseLeave: () => setHover(null),
+              title: `${SEVERITY_META[s].label}: ${counts[s]}`,
+            };
+            // purely presentational bars contain no interactive elements at all (they may sit inside a link)
+            return onSelect ? (
+              <button
+                key={s}
+                type="button"
+                {...common}
+                onFocus={() => setHover(s)}
+                onBlur={() => setHover(null)}
+                onClick={() => onSelect(s)}
+                aria-label={`${counts[s]} ${s} findings`}
+              />
+            ) : (
+              <span key={s} {...common} />
+            );
+          })
         )}
       </div>
       {legend && (

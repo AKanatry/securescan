@@ -145,7 +145,7 @@
 button.sevbar-seg:focus-visible, .sevbar-seg[data-active] { filter: brightness(1.18); }
 .sevbar-empty { flex: 1; background: var(--surface-3); border-radius: 4px; }
 .sevbar-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.sevbar-legend li[data-dim] { opacity: 0.55; }
+.sevbar-legend li[data-dim] .sevbar-count { color: var(--text-3); font-weight: 500; }
 .sevbar-legend button, .sevbar-legend div { display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 2px 0; font-size: 13px; color: var(--text-2); }
 .sevbar-legend button[aria-pressed="true"] { color: var(--accent-strong); }
 .sevbar-legend button:hover { color: var(--text); }

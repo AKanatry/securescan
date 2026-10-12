@@ -19,7 +19,7 @@ export function DiffView({
   const ctxAfter = before.slice(before.length - s, before.length - s + 2);
 
   return (
-    <div className="diff" role="group" aria-label="Proposed change">
+    <div className="diff" role="group" aria-label="Proposed change" tabIndex={0}>
       {ctxBefore.map((l, i) => (
         <div key={`c${i}`} className="diff-line">
           <span className="diff-gutter">{startLine + p - ctxBefore.length + i}</span>

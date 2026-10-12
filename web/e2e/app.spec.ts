@@ -1,0 +1,166 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+
+const EMAIL = "e2e@example.com";
+const PASSWORD = "correct horse battery";
+const FIXTURE = fileURLToPath(new URL("./fixtures/vulnerable.zip", import.meta.url));
+
+async function register(page: Page) {
+  await page.goto("/register");
+  await page.fill("#name", "E2E User");
+  await page.fill("#email", EMAIL);
+  await page.fill("#password", PASSWORD);
+  await page.click("button[type=submit]");
+  await expect(page.getByRole("heading", { name: /Welcome/ })).toBeVisible();
+}
+
+async function login(page: Page) {
+  await page.goto("/login");
+  await page.fill("#email", EMAIL);
+  await page.fill("#password", PASSWORD);
+  await page.click("button[type=submit]");
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible(); // signed in (the session is established)
+}
+
+test.describe.configure({ mode: "serial" });
+
+test("unauthenticated visitors are sent to the login page", async ({ page }) => {
+  await page.goto("/projects");
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+test("registration, session persistence and sign out", async ({ page }) => {
+  await register(page);
+  await page.reload(); // the httpOnly refresh cookie restores the session
+  await expect(page.getByRole("heading", { name: /Welcome/ })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.fill("#email", EMAIL);
+  await page.fill("#password", "wrong password!!");
+  await page.click("button[type=submit]");
+  await expect(page.getByRole("alert")).toContainText("invalid e-mail or password");
+  await page.fill("#password", PASSWORD);
+  await page.click("button[type=submit]");
+  await expect(page).toHaveURL("/");
+});
+
+test("scan workflow: upload, inspect the data flow, AI explain, verified fix, triage, export", async ({ page }) => {
+  await login(page);
+
+  // create a project
+  await page.goto("/projects?new=1");
+  await page.fill("#proj-name", "e2e-project");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "e2e-project" })).toBeVisible();
+
+  // upload and wait for the scan to finish
+  await page.setInputFiles('input[type="file"]', FIXTURE);
+  await page.getByRole("button", { name: "Start scan" }).click();
+  await expect(page).toHaveURL(/\/scans\//);
+  await expect(page.locator(".finding-row").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/4 findings/)).toBeVisible();
+
+  // inspect the SQL injection: the trace goes from the HTTP source to the sink
+  await page.getByPlaceholder(/Search file/).fill("execute");
+  await page.locator(".finding-row", { hasText: "SQL injection" }).click();
+  const trace = page.getByRole("list", { name: "Data-flow path" });
+  await expect(trace.getByRole("listitem").first()).toContainText("Source");
+  await expect(trace.getByRole("listitem").last()).toContainText("Sink");
+  await expect(page.locator(".code .pin--sink")).toBeVisible();
+
+  // AI (built-in provider): explain and verify the mechanical fix for the weak hash
+  await page.getByPlaceholder(/Search file/).fill("md5");
+  await page.locator(".finding-row", { hasText: "Weak hash" }).click();
+  await page.getByRole("tab", { name: /AI assistant/ }).click();
+  await page.getByRole("button", { name: "Explain with AI" }).click();
+  await expect(page.locator(".ai-summary")).toBeVisible();
+  await expect(page.locator(".diff-line--add")).toContainText("sha256");
+  await page.getByRole("button", { name: "Verify fix" }).click();
+  await expect(page.getByText("Verified by re-scan")).toBeVisible();
+
+  // triage: a false positive disappears from the default view
+  await page.getByRole("tab", { name: /Triage/ }).click();
+  await page.getByLabel("Note (optional)").fill("checksum only");
+  await page.getByRole("button", { name: "False positive" }).click();
+  await expect(page.getByText("Marked as false positive")).toBeVisible();
+  await page.getByPlaceholder(/Search file/).fill("");
+  await expect(page.locator(".finding-row", { hasText: "Weak hash" })).toHaveCount(0);
+
+  // export SARIF
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "SARIF" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/\.sarif\.json$/);
+});
+
+test("keyboard navigation in the findings list", async ({ page }) => {
+  await login(page);
+  await page.goto("/projects");
+  await page.locator("h2", { hasText: "e2e-project" }).click();
+  await page.getByRole("link", { name: /Latest findings/ }).click();
+  await expect(page.locator(".finding-row").first()).toBeVisible();
+  await page.keyboard.press("j");
+  const first = page.locator(".finding-row").first();
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(page.locator(".finding-row").nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".finding-row[aria-selected=true]")).toHaveCount(0);
+});
+
+test("playground scans a snippet live", async ({ page }) => {
+  await login(page);
+  await page.goto("/playground");
+  await expect(page.locator(".play-item").first()).toContainText("SQL injection");
+  await page.getByLabel("Python source to analyse").fill("import os, sys\nos.system(sys.argv[1])\n");
+  await expect(page.locator(".play-item").first()).toContainText("OS command injection", { timeout: 15_000 });
+});
+
+test("command palette navigates", async ({ page }) => {
+  await login(page);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("rules");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/rules$/);
+  await expect(page.getByRole("heading", { name: "Rules" })).toBeVisible();
+});
+
+test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
+  const scan = async (page: Page) =>
+    new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+
+  for (const scheme of ["dark", "light"] as const) {
+    test(`main screens have no serious violations (${scheme})`, async ({ browser }) => {
+      const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: "reduce" });
+      const page = await ctx.newPage();
+      const check = async (label: string) => {
+        const r = await scan(page);
+        const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+        expect(bad.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.help}`), label).toEqual([]);
+      };
+      await page.goto("/login");
+      await check("login");
+      await page.fill("#email", EMAIL);
+      await page.fill("#password", PASSWORD);
+      await page.click("button[type=submit]");
+      await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+      await check("dashboard");
+      await page.goto("/projects");
+      await expect(page.locator("h2", { hasText: "e2e-project" })).toBeVisible();
+      await check("projects");
+      await page.locator("h2", { hasText: "e2e-project" }).click();
+      await page.getByRole("link", { name: /Latest findings/ }).click();
+      await page.locator(".finding-row").first().click();
+      await expect(page.locator(".detail")).toBeVisible();
+      await check("scan");
+      for (const tab of ["Code", "AI assistant", "Triage", "Data flow"]) {
+        await page.getByRole("tab", { name: new RegExp(tab) }).click();
+        await check(`finding/${tab}`);
+      }
+      await page.goto("/rules");
+      await expect(page.locator(".rule").first()).toBeVisible();
+      await check("rules");
+      await ctx.close();
+    });
+  }
+});

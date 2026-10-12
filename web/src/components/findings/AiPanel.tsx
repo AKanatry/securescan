@@ -108,7 +108,7 @@ export function AiPanel({ finding, aiEnabled }: { finding: FindingDetail; aiEnab
           {before ? (
             <DiffView before={before} after={fix.replacement.replace(/\n$/, "").split("\n")} startLine={fix.start_line} />
           ) : (
-            <pre className="diff-raw">{fix.replacement}</pre>
+            <pre className="diff-raw" tabIndex={0}>{fix.replacement}</pre>
           )}
           {fix.explanation && <p className="muted" style={{ marginTop: 8 }}>{fix.explanation}</p>}
           <div className="ai-verify">
