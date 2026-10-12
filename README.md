@@ -38,6 +38,13 @@ cp .env.example .env                  # set SECURESCAN_SECRET_KEY and POSTGRES_P
 docker compose up --build             # http://localhost:8000  (first account becomes admin)
 ```
 
+Just trying it out? A single container with an embedded SQLite database works too:
+
+```bash
+docker build -t securescan .
+docker run -p 8000:8000 -e SECURESCAN_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \n  -e SECURESCAN_COOKIE_SECURE=false -v securescan-data:/data securescan
+```
+
 Optional Prometheus + Grafana: `docker compose -f docker-compose.yml -f docker/monitoring/compose.monitoring.yml up`.
 
 ### Platform (development)
