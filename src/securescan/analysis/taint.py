@@ -1,0 +1,909 @@
+"""Inter-procedural taint analysis.
+
+Per function: a forward may-analysis over the CFG solved with a worklist (reverse post-order).
+Across functions: *summaries* (``Summary``) describing which parameters flow to the return value and
+which reach a sink. Summaries are computed with a global worklist that re-queues callers whenever a
+callee summary changes, which handles recursion and mutual recursion by fixpoint iteration.
+
+Parameters are modelled as *symbolic* facts (``$param``). A sink reached by a symbolic fact becomes a
+``ParamSink`` in the summary; when a caller passes real tainted data the hit is materialised there,
+with a trace that stitches caller and callee paths together.
+"""
+
+from __future__ import annotations
+
+import ast
+import heapq
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+
+from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
+from securescan.analysis.guards import GuardContext, guard_effects
+from securescan.analysis.lattice import (
+    EMPTY,
+    PARAM,
+    State,
+    Taint,
+    TaintSet,
+    state_join_into,
+    ts_extend,
+    ts_from,
+    ts_sanitize,
+    ts_union,
+)
+from securescan.analysis.project import UNKNOWN, Project, Resolved
+from securescan.analysis.scope import FuncInfo
+from securescan.model import Location, TraceStep
+from securescan.rules.spec import ALL, NameMatcher, SinkSpec, TaintSpec
+
+_NUMERIC_CASTS = frozenset({"int", "float", "bool"})
+MAX_VISITS_PER_FUNCTION = 12
+
+
+@dataclass(slots=True)
+class Hit:
+    """A source-to-sink flow with a concrete (non-symbolic) source."""
+
+    vuln: str
+    sink_name: str
+    location: Location
+    snippet: str
+    confidence: str
+    fact: Taint
+    sink_step: TraceStep
+    func_key: str
+
+
+@dataclass(slots=True)
+class ParamSink:
+    param: int
+    vuln: str
+    sink_name: str
+    location: Location
+    snippet: str
+    confidence: str
+    trace: tuple[TraceStep, ...]  # path inside the function; last step is the sink
+
+    @property
+    def key(self) -> tuple:
+        return (self.param, self.vuln, self.location.file, self.location.line, self.location.col)
+
+
+@dataclass(slots=True)
+class Summary:
+    ret: TaintSet = field(default_factory=dict)
+    param_sinks: dict[tuple, ParamSink] = field(default_factory=dict)
+
+    def signature(self) -> tuple:
+        return (frozenset(self.ret), frozenset(self.param_sinks))
+
+
+@dataclass(slots=True)
+class FunctionResult:
+    summary: Summary
+    hits: list[Hit]
+    field_writes: dict[tuple[str, str], TaintSet]
+    final_state: State | None = None  # only kept for module bodies (globals)
+
+
+class TaintContext:
+    """Shared mutable state of one whole-project analysis run."""
+
+    def __init__(self, project: Project, spec: TaintSpec) -> None:
+        self.project = project
+        self.spec = spec
+        self.summaries: dict[str, Summary] = {}
+        self.callers: defaultdict[str, set[str]] = defaultdict(set)
+        self.class_fields: dict[tuple[str, str], TaintSet] = {}
+        self.field_readers: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+        self.module_globals: dict[str, State] = {}
+        self.global_readers: defaultdict[str, set[str]] = defaultdict(set)
+        self.cfgs: dict[str, CFG] = {}
+        self.visits: defaultdict[str, int] = defaultdict(int)
+        self.iterations = 0
+
+    def cfg_for(self, fn: FuncInfo) -> CFG:
+        cfg = self.cfgs.get(fn.key)
+        if cfg is None:
+            cfg = build_cfg(fn.body)
+            self.cfgs[fn.key] = cfg
+        return cfg
+
+
+def _short(name: str) -> str:
+    return name[2:] if name.startswith(UNKNOWN + ".") else name
+
+
+class FunctionAnalyzer:
+    def __init__(self, ctx: TaintContext, fn: FuncInfo) -> None:
+        self.ctx = ctx
+        self.fn = fn
+        self.m = fn.module
+        self.spec = ctx.spec
+        self.project = ctx.project
+        self.q = ctx.project.qualifier(fn)
+        self.guard_ctx = GuardContext(self.q.qualify, self.m, _single_assignments(fn))
+        self.reporting = False
+        self.ret: TaintSet = {}
+        self.hits: list[Hit] = []
+        self.param_sinks: dict[tuple, ParamSink] = {}
+        self.field_writes: dict[tuple[str, str], TaintSet] = {}
+        self._edge_cache: dict[int, list] = {}
+        self._dispatch = {
+            ast.Name: self.ev_name, ast.Attribute: self.ev_attribute, ast.Subscript: self.ev_subscript,
+            ast.Call: self.ev_call, ast.BinOp: self.ev_binop, ast.BoolOp: self.ev_boolop,
+            ast.UnaryOp: self.ev_unary, ast.IfExp: self.ev_ifexp, ast.Compare: self.ev_compare,
+            ast.JoinedStr: self.ev_union_children, ast.FormattedValue: self.ev_union_children,
+            ast.Dict: self.ev_dict, ast.List: self.ev_union_children, ast.Tuple: self.ev_union_children,
+            ast.Set: self.ev_union_children, ast.Starred: self.ev_union_children,
+            ast.Await: self.ev_union_children, ast.NamedExpr: self.ev_namedexpr,
+            ast.Yield: self.ev_yield, ast.YieldFrom: self.ev_yield, ast.Lambda: self.ev_empty,
+            ast.Constant: self.ev_empty, ast.ListComp: self.ev_comp, ast.SetComp: self.ev_comp,
+            ast.GeneratorExp: self.ev_comp, ast.DictComp: self.ev_comp, ast.Slice: self.ev_union_children,
+        }
+
+    # ------------------------------------------------------------------ helpers
+    def loc(self, node: ast.AST) -> Location:
+        return Location(self.m.path, getattr(node, "lineno", 1), getattr(node, "col_offset", 0),
+                        getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0)
+
+    def code(self, node: ast.AST) -> str:
+        return self.m.line_text(getattr(node, "lineno", 0)).strip()[:200]
+
+    def step(self, kind: str, node: ast.AST, message: str) -> TraceStep:
+        return TraceStep(kind, self.loc(node), message, self.code(node))
+
+    def make_source(self, spec_src, name: str, node: ast.AST) -> TaintSet:
+        loc = self.loc(node)
+        step = TraceStep("source", loc, f"Untrusted input: `{_short(name)}` ({spec_src.kind})", self.code(node))
+        t = Taint(spec_src.id, (loc.file, loc.line, loc.col), frozenset(), (step,), spec_src.kind,
+                  spec_src.trust)
+        return {t.key: t}
+
+    # ------------------------------------------------------------------ driver
+    def run(self) -> FunctionResult:
+        cfg = self.ctx.cfg_for(self.fn)
+        rpo = cfg.reverse_postorder()
+        index = {b.id: i for i, b in enumerate(rpo)}
+        in_states: dict[int, State] = {cfg.entry.id: self.initial_state()}
+        work: list[int] = [0] if rpo else []
+        queued = {0} if rpo else set()
+        visited: set[int] = set()
+        total_budget = budget = 40 * max(len(rpo), 1) + 200
+        while work and budget > 0:
+            budget -= 1
+            i = heapq.heappop(work)
+            queued.discard(i)
+            block = rpo[i]
+            visited.add(block.id)
+            state = dict(in_states.get(block.id, {}))
+            for s in block.stmts:
+                self.transfer(s, state)
+            for edge in block.succ:
+                j = index.get(edge.dst)
+                if j is None:
+                    continue
+                out = self.refine(edge, state)
+                dst = in_states.get(edge.dst)
+                if dst is None:
+                    in_states[edge.dst] = dict(out)
+                    grew = True
+                else:
+                    grew = state_join_into(dst, out)
+                if (grew or edge.dst not in visited) and j not in queued:
+                    heapq.heappush(work, j)
+                    queued.add(j)
+        self.ctx.iterations += total_budget - budget
+
+        # final pass over converged states: collect hits / return taint / summary data
+        self.reporting = True
+        final_state: State | None = None
+        for block in rpo:
+            state = dict(in_states.get(block.id, {}))
+            for s in block.stmts:
+                self.transfer(s, state)
+            if self.fn.is_module_body and block.id == cfg.exit.id:
+                final_state = state
+        if self.fn.is_module_body:
+            merged: State = {}
+            for b in rpo:
+                if b.id == cfg.exit.id or not b.succ:
+                    state_join_into(merged, in_states.get(b.id, {}))
+            final_state = merged
+        summary = Summary(self.ret, self.param_sinks)
+        return FunctionResult(summary, self.hits, self.field_writes, final_state)
+
+    def initial_state(self) -> State:
+        st: State = {}
+        fn = self.fn
+        h = fn.handler
+        for p in fn.params:
+            facts: list[Taint] = []
+            if not fn.is_module_body:
+                facts.append(Taint(PARAM, (PARAM, p.index), frozenset(), ()))
+            if h is not None and p.name != fn.self_name and p.name not in {"self", "cls"}:
+                real = self.handler_param_taint(p, h)
+                if real is not None:
+                    facts = [real]
+            if facts:
+                st[p.name] = ts_from(facts)
+        return st
+
+    def handler_param_taint(self, p, h) -> Taint | None:
+        ann = p.annotation
+        hs = self.spec.handlers
+        for anns in hs.request_annotations.values():
+            if ann in anns:
+                return None  # request object: its *attributes* are the sources
+        if p.name == "request" and self.q.var_types.get("request"):
+            return None
+        sanitized: frozenset[str] = frozenset()
+        conv = h.path_params.get(p.name)
+        if conv in {"int", "float", "uuid", "bool"}:
+            sanitized = frozenset({ALL})
+        elif ann is not None and ann.split(".")[-1] in hs.safe_annotations:
+            sanitized = frozenset({ALL})
+        node = self.fn.node
+        loc = Location(self.m.path, node.lineno, node.col_offset) if node is not None else Location(self.m.path, 1)
+        step = TraceStep("source", loc, f"HTTP parameter `{p.name}` of handler `{self.fn.name}` ({h.kind})",
+                         self.m.line_text(loc.line).strip()[:200])
+        return Taint(f"http.{h.kind}.param", (loc.file, loc.line, loc.col, p.name), sanitized, (step,), "http",
+                     "remote")
+
+    # ------------------------------------------------------------------ edges
+    def refine(self, edge: Edge, state: State) -> State:
+        if edge.test is None or edge.kind not in {"true", "false"}:
+            return state
+        key = id(edge)
+        effects = self._edge_cache.get(key)
+        if effects is None:
+            effects = guard_effects(edge.test, edge.polarity, self.guard_ctx)
+            self._edge_cache[key] = effects
+        if not effects:
+            return state
+        out: State | None = None
+        for var, classes, requires in effects:
+            prefix = var + "."
+            for k in state:
+                if k == var or k.startswith(prefix):
+                    cur = (out if out is not None else state)[k]
+                    if requires is not None:
+                        ns = ts_from([t.sanitize(classes) if requires in t.sanitized else t for t in cur.values()])
+                    else:
+                        ns = ts_sanitize(cur, classes)
+                    if ns is not cur and set(ns) != set(cur):
+                        if out is None:
+                            out = dict(state)
+                        out[k] = ns
+        return out if out is not None else state
+
+    # ------------------------------------------------------------------ statements
+    def transfer(self, s, st: State) -> None:
+        if isinstance(s, Bind):
+            self.transfer_bind(s, st)
+        elif isinstance(s, ast.Assign):
+            self.transfer_assign(s, st)
+        elif isinstance(s, ast.Expr):
+            self.ev(s.value, st)
+        elif isinstance(s, ast.Return):
+            ts = self.ev(s.value, st) if s.value is not None else EMPTY
+            if self.reporting:
+                self.ret = ts_union(self.ret, ts)
+                if s.value is not None:
+                    self.check_html_return(s, ts)
+        elif isinstance(s, ast.AugAssign):
+            ts = ts_union(self.ev(s.value, st), self.ev(s.target, st))
+            self.assign(s.target, ts, st, s, weak=isinstance(s.target, ast.Subscript))
+        elif isinstance(s, ast.AnnAssign):
+            if s.value is not None:
+                self.assign(s.target, self.ev(s.value, st), st, s)
+        elif isinstance(s, ast.Raise):
+            if s.exc is not None:
+                self.ev(s.exc, st)
+        elif isinstance(s, ast.Delete):
+            for t in s.targets:
+                if isinstance(t, ast.Name):
+                    st.pop(t.id, None)
+        # remaining statement kinds carry no data flow we model
+
+    def transfer_assign(self, s: ast.Assign, st: State) -> None:
+        value = s.value
+        if len(s.targets) == 1:
+            target = s.targets[0]
+            if isinstance(target, ast.Tuple | ast.List) and isinstance(value, ast.Tuple | ast.List)                     and len(target.elts) == len(value.elts)                     and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts)):
+                tss = [self.ev(v, st) for v in value.elts]  # element-wise: a, b = x, y
+                for t, ts in zip(target.elts, tss, strict=True):
+                    self.assign(t, ts, st, s)
+                return
+        self.assign_all(s.targets, self.ev(value, st), st, s)
+
+    def assign_all(self, targets, ts: TaintSet, st: State, node: ast.AST) -> None:
+        for t in targets:
+            self.assign(t, ts, st, node)
+
+    def transfer_bind(self, s: Bind, st: State) -> None:
+        if s.kind == "except" or s.value is None:
+            for t in s.targets:
+                if isinstance(t, ast.Name):
+                    st.pop(t.id, None)
+            return
+        ts = self.ev(s.value, st)
+        for t in s.targets:
+            self.assign(t, ts, st, s.node)
+
+    def assign(self, target: ast.expr, ts: TaintSet, st: State, node: ast.AST, weak: bool = False) -> None:
+        if isinstance(target, ast.Name):
+            name = target.id
+            if not weak:
+                self.kill_fields(st, name)
+            if ts:
+                step = self.step("assign", node, f"Flows into `{name}`")
+                new = ts_extend(ts, step)
+                st[name] = ts_union(st[name], new) if weak and name in st else new
+            elif not weak:
+                st.pop(name, None)
+        elif isinstance(target, ast.Attribute):
+            key = self.q.chain_key(target)
+            if key is None:
+                self.ev(target.value, st)
+                return
+            if ts:
+                new = ts_extend(ts, self.step("assign", node, f"Stored in `{key}`"))
+                st[key] = ts_union(st[key], new) if weak and key in st else new
+            elif not weak:
+                st.pop(key, None)
+            self.publish_field(target, ts, node)
+        elif isinstance(target, ast.Subscript):
+            self.ev(target.slice, st)
+            key = self.q.chain_key(target.value)
+            if key is None:
+                self.ev(target.value, st)
+                return
+            if ts:
+                new = ts_extend(ts, self.step("assign", node, f"Stored in `{key}[...]`"))
+                st[key] = ts_union(st.get(key, EMPTY), new)
+        elif isinstance(target, ast.Tuple | ast.List):
+            for e in target.elts:
+                self.assign(e, ts, st, node)
+        elif isinstance(target, ast.Starred):
+            self.assign(target.value, ts, st, node)
+
+    @staticmethod
+    def kill_fields(st: State, name: str) -> None:
+        prefix = name + "."
+        stale = [k for k in st if k.startswith(prefix)]
+        for k in stale:
+            del st[k]
+
+    def publish_field(self, target: ast.Attribute, ts: TaintSet, node: ast.AST) -> None:
+        fn = self.fn
+        if not self.reporting or fn.cls is None or not isinstance(target.value, ast.Name) \
+                or target.value.id != fn.self_name:
+            return
+        real = {k: t for k, t in ts.items() if not t.symbolic}
+        if not real:
+            return
+        key = (fn.cls.key, target.attr)
+        step = self.step("assign", node, f"Stored in field `self.{target.attr}`")
+        self.field_writes[key] = ts_union(self.field_writes.get(key, EMPTY), ts_extend(real, step))
+
+    # ------------------------------------------------------------------ expressions
+    def ev(self, node: ast.expr | None, st: State) -> TaintSet:
+        if node is None:
+            return EMPTY
+        fn = self._dispatch.get(type(node))
+        if fn is not None:
+            return fn(node, st)
+        return self.ev_union_children(node, st)
+
+    def ev_empty(self, node, st):
+        return EMPTY
+
+    def ev_union_children(self, node, st):
+        out = EMPTY
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                out = ts_union(out, self.ev(child, st))
+        return out
+
+    def ev_name(self, node: ast.Name, st: State) -> TaintSet:
+        ts = st.get(node.id)
+        if ts is not None:
+            return ts
+        name = node.id
+        if name in self.fn.local_names:
+            return EMPTY
+        out = EMPTY
+        imp = self.m.imports.get(name)
+        if imp is not None:
+            for spec_src, how in self.spec.sources.match(imp):
+                if how != NameMatcher.SUFFIX:
+                    out = ts_union(out, self.make_source(spec_src, imp, node))
+        if name not in self.m.global_names:
+            return out
+        self.ctx.global_readers[self.m.name].add(self.fn.key)
+        mg = self.ctx.module_globals.get(self.m.name)
+        if mg:
+            g = mg.get(name)
+            if g:
+                out = ts_union(out, g)
+        return out
+
+    def ev_attribute(self, node: ast.Attribute, st: State) -> TaintSet:
+        q = self.q.qualify(node)
+        out = EMPTY
+        if not q.startswith(UNKNOWN):
+            for spec_src, how in self.spec.sources.match(q):
+                if how != NameMatcher.SUFFIX:
+                    return self.make_source(spec_src, q, node)
+        base = self.ev(node.value, st)
+        key = self.q.chain_key(node)
+        own = st.get(key) if key else None
+        out = ts_union(base, own) if own else base
+        fn = self.fn
+        if fn.cls is not None and isinstance(node.value, ast.Name) and node.value.id == fn.self_name:
+            fkey = (fn.cls.key, node.attr)
+            self.ctx.field_readers[fkey].add(fn.key)
+            ft = self.ctx.class_fields.get(fkey)
+            if ft:
+                out = ts_union(out, ft)
+        return out
+
+    def ev_subscript(self, node: ast.Subscript, st: State) -> TaintSet:
+        self.ev(node.slice, st)
+        return self.ev(node.value, st)
+
+    def ev_binop(self, node: ast.BinOp, st: State) -> TaintSet:
+        return ts_union(self.ev(node.left, st), self.ev(node.right, st))
+
+    def ev_boolop(self, node: ast.BoolOp, st: State) -> TaintSet:
+        out = EMPTY
+        for v in node.values:
+            out = ts_union(out, self.ev(v, st))
+        return out
+
+    def ev_unary(self, node: ast.UnaryOp, st: State) -> TaintSet:
+        ts = self.ev(node.operand, st)
+        return EMPTY if isinstance(node.op, ast.Not) else ts
+
+    def ev_ifexp(self, node: ast.IfExp, st: State) -> TaintSet:
+        self.ev(node.test, st)
+        return ts_union(self.ev(node.body, st), self.ev(node.orelse, st))
+
+    def ev_compare(self, node: ast.Compare, st: State) -> TaintSet:
+        self.ev(node.left, st)
+        for c in node.comparators:
+            self.ev(c, st)
+        return EMPTY
+
+    def ev_dict(self, node: ast.Dict, st: State) -> TaintSet:
+        out = EMPTY
+        for k in node.keys:
+            if k is not None:
+                out = ts_union(out, self.ev(k, st))
+        for v in node.values:
+            out = ts_union(out, self.ev(v, st))
+        return out
+
+    def ev_namedexpr(self, node: ast.NamedExpr, st: State) -> TaintSet:
+        ts = self.ev(node.value, st)
+        self.assign(node.target, ts, st, node)
+        return ts
+
+    def ev_yield(self, node, st) -> TaintSet:
+        ts = self.ev(getattr(node, "value", None), st)
+        if self.reporting:
+            self.ret = ts_union(self.ret, ts)
+        return EMPTY
+
+    def ev_comp(self, node, st: State) -> TaintSet:
+        inner: State = dict(st)
+        for gen in node.generators:
+            its = self.ev(gen.iter, inner)
+            self.assign(gen.target, its, inner, node)
+            for cond in gen.ifs:
+                self.ev(cond, inner)
+        if isinstance(node, ast.DictComp):
+            return ts_union(self.ev(node.key, inner), self.ev(node.value, inner))
+        return self.ev(node.elt, inner)
+
+    # ------------------------------------------------------------------ calls
+    def ev_call(self, node: ast.Call, st: State) -> TaintSet:  # noqa: C901 - the central transfer function
+        func = node.func
+        q = self.q.qualify(func)
+        recv = EMPTY
+        if isinstance(func, ast.Attribute):
+            recv = self.ev(func.value, st)
+        elif not isinstance(func, ast.Name):
+            recv = self.ev(func, st)
+
+        arg_ts: list[TaintSet] = []
+        has_star = False
+        for a in node.args:
+            ts = self.ev(a.value if isinstance(a, ast.Starred) else a, st)
+            has_star = has_star or isinstance(a, ast.Starred)
+            arg_ts.append(ts)
+        kw_ts: dict[str, TaintSet] = {}
+        star_kw = EMPTY
+        for kw in node.keywords:
+            ts = self.ev(kw.value, st)
+            if kw.arg is None:
+                star_kw = ts_union(star_kw, ts)
+            else:
+                kw_ts[kw.arg] = ts
+
+        everything = recv
+        for ts in arg_ts:
+            everything = ts_union(everything, ts)
+        for ts in kw_ts.values():
+            everything = ts_union(everything, ts)
+        everything = ts_union(everything, star_kw)
+
+        if self.reporting:
+            self.check_sinks(node, q, recv, arg_ts, kw_ts, has_star, star_kw)
+
+        result: TaintSet = EMPTY
+        # 1. sources (calls such as input(), os.getenv(), flask.request.get_json())
+        for spec_src, _how in self.spec.sources.match(q):
+            result = ts_union(result, self.make_source(spec_src, q, node))
+        # 2. results that never carry taint
+        if self.spec.neutral and self.spec.neutral.match(q):
+            return result
+        # 3. sanitizers
+        san = self.spec.sanitizers.match(q)
+        if san:
+            classes: frozenset[str] = frozenset()
+            for spec_s, _ in san:
+                classes |= spec_s.classes
+            step = self.step("sanitizer", node, f"Passed through `{_short(q)}` (neutralises {', '.join(sorted(classes))})")
+            return ts_union(result, ts_extend(ts_sanitize(everything, classes), step) if everything else EMPTY)
+        # 4. project functions: apply their summary
+        resolved = self.project.resolve_call(func, self.fn)
+        if resolved is not None:
+            mapped = self.map_args(resolved, node, recv, arg_ts, kw_ts, star_kw)
+            applied = self.apply_summary(resolved, node, mapped)
+            if resolved.ctor:
+                return ts_union(ts_union(result, applied), everything)
+            return ts_union(result, applied)
+        # 5. in-place mutators (list.append, dict.update, ...)
+        if isinstance(func, ast.Attribute) and func.attr in self.spec.mutators:
+            key = self.q.chain_key(func.value)
+            args_only = EMPTY
+            for ts in arg_ts:
+                args_only = ts_union(args_only, ts)
+            for ts in kw_ts.values():
+                args_only = ts_union(args_only, ts)
+            if key and args_only:
+                st[key] = ts_union(st.get(key, EMPTY), ts_extend(args_only, self.step(
+                    "assign", node, f"Added to `{key}`")))
+            return result
+        # 6. unknown external call: the result may depend on receiver and arguments
+        if everything:
+            if isinstance(func, ast.Attribute) and func.attr == "get" and \
+                    isinstance(kw_ts.get("type"), dict) and any(
+                        isinstance(k.value, ast.Name) and k.value.id in _NUMERIC_CASTS
+                        for k in node.keywords if k.arg == "type"):
+                return ts_union(result, ts_sanitize(everything, frozenset({ALL})))
+            return ts_union(result, everything)
+        return result
+
+    def map_args(self, r: Resolved, node: ast.Call, recv: TaintSet, arg_ts: list[TaintSet],
+                 kw_ts: dict[str, TaintSet], star_kw: TaintSet) -> dict[int, TaintSet]:
+        params = r.callee.params
+        pos = [p for p in params if p.kind == "pos"]
+        vararg = next((p for p in params if p.kind == "vararg"), None)
+        kwarg = next((p for p in params if p.kind == "kwarg"), None)
+        by_name = {p.name: p for p in params if p.kind in {"pos", "kwonly"}}
+        out: dict[int, TaintSet] = {}
+
+        def put(p, ts: TaintSet) -> None:
+            if ts:
+                out[p.index] = ts_union(out.get(p.index, EMPTY), ts)
+
+        i = 0
+        if r.bind_receiver and pos:
+            put(pos[0], recv)
+            i = 1
+        star = EMPTY
+        for a, ts in zip(node.args, arg_ts, strict=True):
+            if isinstance(a, ast.Starred):
+                star = ts_union(star, ts)
+                continue
+            if i < len(pos):
+                put(pos[i], ts)
+                i += 1
+            elif vararg is not None:
+                put(vararg, ts)
+        if star:
+            for p in pos[i:]:
+                put(p, star)
+            if vararg is not None:
+                put(vararg, star)
+        for name, ts in kw_ts.items():
+            p = by_name.get(name)
+            if p is not None:
+                put(p, ts)
+            elif kwarg is not None:
+                put(kwarg, ts)
+        if star_kw:
+            for p in params:
+                if p.kind in {"pos", "kwonly", "kwarg"} and p.index not in out:
+                    put(p, star_kw)
+        return out
+
+    def apply_summary(self, r: Resolved, node: ast.Call, mapped: dict[int, TaintSet]) -> TaintSet:
+        callee = r.callee
+        self.ctx.callers[callee.key].add(self.fn.key)
+        summ = self.ctx.summaries.get(callee.key)
+        if summ is None:
+            return EMPTY
+        call_step = self.step("call", node, f"Passed to `{callee.qual}()`")
+        ret_step = self.step("return", node, f"Returned from `{callee.qual}()`")
+        result: dict = {}
+        for t in summ.ret.values():
+            if t.symbolic:
+                for a in mapped.get(t.param_index, EMPTY).values():
+                    nt = a.sanitize(t.sanitized).extend(call_step).extend_many(t.trace).extend(ret_step)
+                    _put(result, nt)
+            else:
+                _put(result, t.extend(ret_step))
+        if self.reporting:
+            for ps in summ.param_sinks.values():
+                for a in mapped.get(ps.param, EMPTY).values():
+                    if a.is_sanitized_for(ps.vuln):
+                        continue
+                    self.record(a.extend(call_step).extend_many(ps.trace[:-1]), ps.vuln, ps.sink_name,
+                                ps.location, ps.snippet, ps.confidence, ps.trace[-1])
+        return result
+
+    # ------------------------------------------------------------------ sinks
+    def check_sinks(self, node: ast.Call, q: str, recv: TaintSet, arg_ts: list[TaintSet],
+                    kw_ts: dict[str, TaintSet], has_star: bool, star_kw: TaintSet) -> None:
+        matches = self.spec.sinks.match(q)
+        if not matches:
+            return
+        for sink, how in matches:
+            if sink.when and not self.condition_holds(sink.when, node):
+                continue
+            conf = sink.confidence
+            if how == NameMatcher.SUFFIX and conf == "high":
+                conf = "medium"
+            selected: list[TaintSet] = []
+            for idx in sink.args:
+                if has_star:
+                    selected.extend(arg_ts)  # *args makes positions unknowable: be conservative
+                    break
+                if idx < len(arg_ts):
+                    selected.append(arg_ts[idx])
+            for name in sink.kwargs:
+                if name in kw_ts:
+                    selected.append(kw_ts[name])
+            if star_kw and sink.kwargs:
+                selected.append(star_kw)
+            if sink.receiver:
+                selected.append(recv)
+            if how == NameMatcher.SUFFIX and sink.args and node.args and \
+                    isinstance(node.args[0], ast.Constant):
+                continue
+            sink_step = self.step("sink", node, f"Reaches `{_short(q)}` ({sink.vuln})")
+            for ts in selected:
+                for fact in ts.values():
+                    if fact.is_sanitized_for(sink.vuln):
+                        continue
+                    self.record(fact, sink.vuln, q, self.loc(node), self.code(node), conf, sink_step)
+
+    def condition_holds(self, cond: str, node: ast.Call) -> bool:
+        kws = {k.arg: k.value for k in node.keywords if k.arg}
+        if cond == "shell_true":
+            v = kws.get("shell")
+            if v is None:
+                return False
+            return not (isinstance(v, ast.Constant) and not v.value)
+        if cond == "yaml_unsafe":
+            loader = kws.get("Loader")
+            if loader is None and len(node.args) > 1:
+                loader = node.args[1]
+            if loader is None:
+                return True
+            name = self.q.qualify(loader)
+            return name.split(".")[-1] not in {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
+        if cond == "allow_pickle":
+            v = kws.get("allow_pickle")
+            return isinstance(v, ast.Constant) and bool(v.value)
+        return True
+
+    def record(self, fact: Taint, vuln: str, sink_name: str, loc: Location, snippet: str, conf: str,
+               sink_step: TraceStep) -> None:
+        if fact.symbolic:
+            ps = ParamSink(fact.param_index, vuln, _short(sink_name), loc, snippet, conf,
+                           fact.trace + (sink_step,))
+            cur = self.param_sinks.get(ps.key)
+            if cur is None or len(ps.trace) < len(cur.trace):
+                self.param_sinks[ps.key] = ps
+        else:
+            self.hits.append(Hit(vuln, _short(sink_name), loc, snippet, conf, fact, sink_step, self.fn.key))
+
+    def check_html_return(self, s: ast.Return, ts: TaintSet) -> None:
+        h = self.fn.handler
+        if h is None or not h.returns_html or not ts:
+            return
+        value = s.value
+        if isinstance(value, ast.Tuple) and value.elts:
+            value = value.elts[0]
+        if isinstance(value, ast.Dict | ast.List | ast.Constant):
+            return
+        htmlish = any(isinstance(n, ast.Constant) and isinstance(n.value, str) and "<" in n.value
+                      for n in ast.walk(value))
+        step = self.step("sink", s, "Returned in an HTML response without escaping")
+        for fact in ts.values():
+            if fact.is_sanitized_for("xss"):
+                continue
+            self.record(fact, "xss", "return (HTML response)", self.loc(s), self.code(s),
+                        "high" if htmlish else "medium", step)
+
+
+def _put(ts: dict, t: Taint) -> None:
+    cur = ts.get(t.key)
+    if cur is None or len(t.trace) < len(cur.trace):
+        ts[t.key] = t
+
+
+# ----------------------------------------------------------------------------------------------
+class TaintEngine:
+    """Drives the whole-project fixpoint over function summaries."""
+
+    def __init__(self, project: Project, spec: TaintSpec) -> None:
+        self.project = project
+        self.spec = spec
+        self.ctx = TaintContext(project, spec)
+        self.results: dict[str, FunctionResult] = {}
+        self.errors: list[tuple[str, str]] = []
+
+    def order(self, fns: list[FuncInfo]) -> list[FuncInfo]:
+        """Callee-first ordering via Tarjan SCCs over the static call graph."""
+        by_key = {f.key: f for f in fns}
+        edges: dict[str, set[str]] = {}
+        for fn in fns:
+            targets: set[str] = set()
+            if fn.node is not None or fn.is_module_body:
+                for n in _calls_in(fn):
+                    try:
+                        r = self.project.resolve_call(n.func, fn)
+                    except RecursionError:
+                        continue
+                    if r is not None and r.callee.key in by_key:
+                        targets.add(r.callee.key)
+                        self.ctx.callers[r.callee.key].add(fn.key)
+            edges[fn.key] = targets
+        index: dict[str, int] = {}
+        low: dict[str, int] = {}
+        on_stack: set[str] = set()
+        stack: list[str] = []
+        out: list[str] = []
+        counter = 0
+        for root in edges:
+            if root in index:
+                continue
+            work = [(root, iter(edges[root]))]
+            index[root] = low[root] = counter
+            counter += 1
+            stack.append(root)
+            on_stack.add(root)
+            while work:
+                v, it = work[-1]
+                advanced = False
+                for w in it:
+                    if w not in index:
+                        index[w] = low[w] = counter
+                        counter += 1
+                        stack.append(w)
+                        on_stack.add(w)
+                        work.append((w, iter(edges[w])))
+                        advanced = True
+                        break
+                    if w in on_stack:
+                        low[v] = min(low[v], index[w])
+                if advanced:
+                    continue
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[v])
+                if low[v] == index[v]:
+                    while True:
+                        w = stack.pop()
+                        on_stack.discard(w)
+                        out.append(w)  # SCCs come out callee-first
+                        if w == v:
+                            break
+        return [by_key[k] for k in out]
+
+    def run(self, fns: list[FuncInfo] | None = None) -> None:
+        fns = fns if fns is not None else self.project.all_functions()
+        ordered = self.order(fns)
+        # module bodies first: their global taint feeds the functions of that module
+        ordered.sort(key=lambda f: 0 if f.is_module_body else 1)
+        queue: deque[FuncInfo] = deque(ordered)
+        queued = {f.key for f in ordered}
+        by_key = {f.key: f for f in fns}
+        ctx = self.ctx
+        while queue:
+            fn = queue.popleft()
+            queued.discard(fn.key)
+            if ctx.visits[fn.key] >= MAX_VISITS_PER_FUNCTION:
+                continue
+            ctx.visits[fn.key] += 1
+            try:
+                res = FunctionAnalyzer(ctx, fn).run()
+            except RecursionError:
+                self.errors.append((fn.key, "analysis depth exceeded (deeply nested expression)"))
+                continue
+            except Exception as exc:  # pragma: no cover - defensive: never let one function kill a scan
+                self.errors.append((fn.key, f"internal error: {type(exc).__name__}: {exc}"))
+                continue
+            self.results[fn.key] = res
+            old = ctx.summaries.get(fn.key)
+            ctx.summaries[fn.key] = res.summary
+            requeue: set[str] = set()
+            if old is None or old.signature() != res.summary.signature():
+                requeue |= ctx.callers.get(fn.key, set())
+            for fkey, ts in res.field_writes.items():
+                cur = ctx.class_fields.get(fkey, EMPTY)
+                merged = ts_union(cur, ts)
+                if len(merged) != len(cur):
+                    ctx.class_fields[fkey] = merged
+                    requeue |= ctx.field_readers.get(fkey, set())
+                elif merged is not cur:
+                    ctx.class_fields[fkey] = merged
+            if fn.is_module_body and res.final_state is not None:
+                real: State = {}
+                for var, ts in res.final_state.items():
+                    r = {k: t for k, t in ts.items() if not t.symbolic}
+                    if r:
+                        real[var] = r
+                prev = ctx.module_globals.get(fn.module.name, {})
+                if {k: frozenset(v) for k, v in real.items()} != {k: frozenset(v) for k, v in prev.items()}:
+                    ctx.module_globals[fn.module.name] = real
+                    requeue |= ctx.global_readers.get(fn.module.name, set())
+            for key in requeue:
+                target = by_key.get(key)
+                if target is not None and key not in queued and key != fn.key:
+                    queue.append(target)
+                    queued.add(key)
+
+    def all_hits(self) -> list[Hit]:
+        out: list[Hit] = []
+        for res in self.results.values():
+            out.extend(res.hits)
+        return out
+
+
+def _single_assignments(fn: FuncInfo) -> dict[str, ast.expr]:
+    """Names bound exactly once, by a plain assignment, in this function (resolves local constants)."""
+    stores: dict[str, int] = {}
+    values: dict[str, ast.expr] = {}
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            continue
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            stores[n.id] = stores.get(n.id, 0) + 1
+        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            values[n.targets[0].id] = n.value
+        stack.extend(ast.iter_child_nodes(n))
+    return {k: v for k, v in values.items() if stores.get(k) == 1}
+
+
+def _calls_in(fn: FuncInfo):
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, ast.Call):
+            yield n
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            continue
+        stack.extend(ast.iter_child_nodes(n))
+
+
+__all__ = ["FunctionAnalyzer", "Hit", "ParamSink", "SinkSpec", "Summary", "TaintContext", "TaintEngine"]
