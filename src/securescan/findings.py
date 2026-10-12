@@ -88,6 +88,8 @@ def unresolved_param_findings(engine: TaintEngine, project: Project) -> list[Fin
         if fn.name.startswith("_"):
             continue
         for ps in res.summary.param_sinks.values():
+            if fn.self_name and ps.param == 0:
+                continue  # `self`/`cls` is not caller-supplied data
             out.append(_param_sink_finding(fn, ps))
     return out
 

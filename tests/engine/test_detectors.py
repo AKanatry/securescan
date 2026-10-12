@@ -7,6 +7,9 @@ import pytest
 from tests.engine.helpers import findings, rule_ids, scan
 
 
+AUDIT_ONLY = {"SS026", "SS027"}  # hygiene rules that only run in --audit mode
+
+
 @pytest.mark.parametrize("code,rule", [
     ("import hashlib\nhashlib.md5(b'x')", "SS020"),
     ("import hashlib\nhashlib.sha1(b'x').hexdigest()", "SS020"),
@@ -19,7 +22,7 @@ from tests.engine.helpers import findings, rule_ids, scan
     ("from flask import Flask\napp = Flask(__name__)\napp.run(debug=True)", "SS024"),
     ("import yaml\nyaml.load(open('x'))", "SS025"),
     ("import yaml\nyaml.load(open('x'), Loader=yaml.Loader)", "SS025"),
-    ("import subprocess\ndef f(name):\n    subprocess.run('ls ' + name, shell=True)", "SS026"),
+    ("import subprocess\nimport cfg\nsubprocess.run('ls ' + cfg.base, shell=True)", "SS026"),
     ("import tempfile\ntempfile.mktemp()", "SS028"),
     ("import jwt\njwt.decode(t, key, verify=False)", "SS029"),
     ("import jwt\njwt.decode(t, key, options={'verify_signature': False})", "SS029"),
@@ -64,8 +67,9 @@ def test_weak_hash_on_password_is_high_severity():
 
 def test_sql_string_building_pattern_without_known_source():
     src = '''
-def get(cur, uid):
-    cur.execute("SELECT * FROM users WHERE id = " + uid)
+class Repo:
+    def get(self, cur):
+        cur.execute("SELECT * FROM users WHERE id = " + self.settings.user_id)
 '''
     assert "SS027" not in rule_ids(src)  # hygiene rule: audit mode only
     assert "SS027" in rule_ids(src, audit=True)

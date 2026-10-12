@@ -10,6 +10,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
+from securescan.analysis.openapi import apply_specs, looks_like_spec_file, parse_spec
 from securescan.analysis.project import Project
 from securescan.analysis.scope import ModuleInfo, collect_module
 from securescan.analysis.taint import TaintEngine
@@ -40,7 +41,7 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
     for raw in paths:
         p = Path(raw)
         if p.is_file():
-            if p.suffix == ".py":
+            if p.suffix == ".py" or looks_like_spec_file(p.name):
                 rp = p.resolve()
                 if rp not in seen:
                     seen.add(rp)
@@ -53,7 +54,7 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
         for dirpath, dirnames, filenames in os.walk(root, followlinks=config.follow_symlinks):
             dirnames[:] = sorted(d for d in dirnames if d not in config.exclude_dirs and not d.endswith(".egg-info"))
             for fname in sorted(filenames):
-                if not fname.endswith(".py"):
+                if not (fname.endswith(".py") or looks_like_spec_file(fname)):
                     continue
                 full = Path(dirpath) / fname
                 rel = full.relative_to(root).as_posix()
@@ -140,7 +141,13 @@ class Scanner:
         modules: list[ModuleInfo] = []
         suppressions: dict[str, Suppressions] = {}
         used_names: set[str] = set()
+        spec_docs: list[dict] = []
         for rel, src in sources.items():
+            if looks_like_spec_file(rel) and not rel.endswith(".py"):
+                doc = parse_spec(src)
+                if doc is not None:
+                    spec_docs.append(doc)
+                continue
             tree = self._parse(rel, src, diags)
             if tree is None:
                 stats.files_skipped += 1
@@ -157,6 +164,8 @@ class Scanner:
             stats.files_scanned += 1
             stats.lines_of_code += len(m.lines)
         project.finalize()
+        if spec_docs:
+            apply_specs(project, spec_docs)
         phases["parse+index"] = (time.perf_counter() - t) * 1000
 
         findings: list[Finding] = []
