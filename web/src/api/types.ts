@@ -261,7 +261,9 @@ export interface SurfaceEntry {
   end_line: number;
   route: string | null;
   methods: string[];
-  auth: boolean;
+  /** "required" only with evidence (see auth_via); "unknown" otherwise - never "public", middleware is not modelled. */
+  auth: "required" | "unknown";
+  auth_via: string | null;
   params: { name: string; validated: boolean }[];
   counts: Counts;
   severity: Severity | null;

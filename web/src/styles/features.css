@@ -48,6 +48,10 @@
 .stat-value { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .surface { margin-bottom: 16px; padding: 10px 14px; font-size: 13px; }
 .surface summary { cursor: pointer; display: flex; gap: 12px; align-items: baseline; }
+.surface-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; }
+.surface-search { flex: 1 1 220px; max-width: 360px; }
+.surface-empty { margin: 12px 0 2px; }
+.surface-more { margin-top: 10px; }
 .surface-list, .surface-findings { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .surface-entry { border-top: 1px solid var(--border); padding-top: 8px; }
 .surface-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }

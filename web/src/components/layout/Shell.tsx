@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { BookOpenCheck, FlaskConical, FolderGit2, LayoutDashboard, Menu, Plus, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
 import { Logo } from "@/components/brand/Logo";
+import { Skeleton } from "@/components/ui/primitives";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { CommandPalette } from "./CommandPalette";
 import { NewScanModal, ShortcutsModal } from "./Dialogs";
@@ -135,7 +136,9 @@ export function Shell() {
         </header>
         <main id="main" className="main" tabIndex={-1}>
           <div key={loc.pathname} className="page">
-            <Outlet />
+            <Suspense fallback={<Skeleton h={220} />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

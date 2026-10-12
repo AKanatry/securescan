@@ -121,18 +121,34 @@ test("attack surface lists each route with the findings reachable from it", asyn
 
   const surface = page.getByTestId("attack-surface");
   await expect(surface.getByText(/2 entry points/)).toBeVisible();
-  await surface.getByText("Attack surface").click(); // expand the <details>
-
+  await expect(surface.getByText("2 without detected auth")).toBeVisible();
+  // something is exposed, so the panel is open without a click
   const entries = surface.getByRole("list", { name: "Entry points" }).locator("> li");
   await expect(entries).toHaveCount(2);
   const user = entries.filter({ hasText: "/user" });
   await expect(user).toContainText("GET");
-  await expect(user).toContainText("Public");
+  await expect(user).toContainText("Auth not detected"); // unknown, never claimed "public"
   await expect(user.getByRole("link", { name: "SQL injection" })).toBeVisible();
   const ping = entries.filter({ hasText: "/ping" });
   await expect(ping.getByRole("link", { name: "OS command injection" })).toBeVisible();
   // the false-positive weak hash from the workflow test is not reachable from any route
   await expect(surface.getByRole("link", { name: "Weak hash" })).toHaveCount(0);
+
+  // filtering narrows the list; "exposed only" keeps both (each route has a finding)
+  await surface.getByLabel("Filter entry points").fill("ping");
+  await expect(entries).toHaveCount(1);
+  await expect(entries.first()).toContainText("/ping");
+  await surface.getByLabel("Filter entry points").fill("nothing-matches");
+  await expect(surface.getByText("No entry points match.")).toBeVisible();
+  await surface.getByLabel("Filter entry points").fill("");
+  await surface.getByLabel("Exposed only").check();
+  await expect(entries).toHaveCount(2);
+
+  // the summary collapses and re-opens the panel
+  await surface.locator("summary").click();
+  await expect(entries.first()).toBeHidden();
+  await surface.locator("summary").click();
+  await expect(entries.first()).toBeVisible();
 
   // following a finding opens it in the explorer, with its data-flow path
   await user.getByRole("link", { name: "SQL injection" }).click();
@@ -186,7 +202,6 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await page.locator(".finding-row").first().click();
       await expect(page.locator(".detail")).toBeVisible();
       await check("scan");
-      await page.getByTestId("attack-surface").getByText("Attack surface").click();
       await expect(page.getByRole("list", { name: "Entry points" })).toBeVisible();
       await check("scan/attack surface");
       for (const tab of ["Code", "AI assistant", "Triage", "Data flow"]) {

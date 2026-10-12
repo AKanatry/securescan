@@ -241,7 +241,7 @@ export function DashboardPage() {
               </div>
             ) : (
               <ol className="queue" aria-label="Findings to fix first">
-                {d.priority_queue.map((item) => (
+                {d.priority_queue.slice(0, 6).map((item) => (
                   <QueueRow key={item.id} item={item} />
                 ))}
               </ol>
@@ -263,7 +263,7 @@ export function DashboardPage() {
         <section className="card rise" style={{ "--i": 4, gridColumn: "span 8" } as React.CSSProperties}>
           <CardHead title="Findings over time" sub="Sum of each project’s latest scan" />
           <div className="card-body">
-            <TrendChart points={trend} />
+            <TrendChart points={trend} height={310} />
           </div>
         </section>
 

@@ -2,10 +2,13 @@ import { useCallback, useMemo, useState } from "react";
 import { Table2, LineChart } from "lucide-react";
 import { shortDate } from "@/lib/format";
 
+// The label resolution follows the time span, so neighbouring ticks never read the same.
 const tickLabel = (t: number, spanMs: number) =>
-  spanMs < 36 * 3600_000
-    ? new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : shortDate(new Date(t).toISOString());
+  spanMs < 10 * 60_000
+    ? new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : spanMs < 36 * 3600_000
+      ? new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+      : shortDate(new Date(t).toISOString());
 import { axisLabel, niceTicks, useWidth } from "./utils";
 
 export interface TrendPoint {
