@@ -70,7 +70,7 @@ class HandlerInfo:
     returns_html: bool = False  # return values are rendered as text/html (Flask)
     route: str | None = None  # URL path pattern when it is declared in code or in an OpenAPI spec
     methods: list[str] = field(default_factory=list)  # HTTP methods ("GET", "POST", ...)
-    auth: bool = False  # an authentication/authorisation decorator or injected credential was detected
+    auth: str = ""  # evidence that the handler enforces authentication ("@login_required", "calls token_validator()"...)
 
 
 @dataclass(slots=True, eq=False)
@@ -308,16 +308,48 @@ _AUTH_PARAM_HINTS = ("user", "token", "auth", "principal", "credentials", "sessi
 _VERB_ATTRS = {"get", "post", "put", "delete", "patch", "head", "options"}
 
 
-def _looks_authenticated(fn: FuncInfo) -> bool:
-    """Best-effort: a decorator such as ``@login_required`` or an injected ``current_user`` dependency."""
+_AUTH_CALL_HINTS = ("token_validator", "validate_token", "verify_token", "verify_jwt", "decode_token", "check_auth",
+                    "authenticate", "require_auth", "login_required", "jwt_required", "check_permission", "has_perm",
+                    "get_current_user", "verify_password_token")
+_AUTH_ATTRS = frozenset({"is_authenticated", "is_staff", "is_superuser"})
+_DENY_CALLS = frozenset({"abort", "HTTPException", "PermissionDenied", "Forbidden", "Unauthorized"})
+_DENY_STATUS = frozenset({401, 403})
+
+
+def _auth_evidence(fn: FuncInfo) -> str:
+    """Why the handler looks authenticated ("" when there is no evidence, which means *unknown*, not *public*).
+
+    Recognised: a decorator such as ``@login_required``, an injected ``current_user`` dependency, and checks inside the
+    handler body (a call to ``token_validator(...)``/``verify_jwt(...)``, ``request.user.is_authenticated``, or
+    ``abort(401)``/``HTTPException(status_code=403)``). Middleware and ``before_request`` hooks are not modelled.
+    """
     node = fn.node
     if node is None:
-        return False
+        return ""
     for dec in node.decorator_list:
         chain = _chain(dec.func if isinstance(dec, ast.Call) else dec)
         if chain and any(h in chain[-1].lower() for h in _AUTH_HINTS):
-            return True
-    return any(p.injected and any(h in p.name.lower() for h in _AUTH_PARAM_HINTS) for p in fn.params)
+            return f"@{chain[-1]}"
+    for p in fn.params:
+        if p.injected and any(h in p.name.lower() for h in _AUTH_PARAM_HINTS):
+            return f"dependency `{p.name}`"
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            chain = _chain(sub.func)
+            callee = chain[-1] if chain else ""
+            if callee and any(h in callee.lower() for h in _AUTH_CALL_HINTS):
+                return f"calls {callee}()"
+            if callee in _DENY_CALLS and _denies(sub):
+                return f"rejects with {callee}()"
+        elif isinstance(sub, ast.Attribute) and sub.attr in _AUTH_ATTRS:
+            return f"checks {sub.attr}"
+    return ""
+
+
+def _denies(call: ast.Call) -> bool:
+    """``abort(401)`` / ``HTTPException(status_code=403)`` style rejections."""
+    values = [*call.args[:1], *(kw.value for kw in call.keywords if kw.arg in {"status_code", "status", "code"})]
+    return any(isinstance(v, ast.Constant) and v.value in _DENY_STATUS for v in values)
 
 
 def _decorator_methods(node: ast.FunctionDef | ast.AsyncFunctionDef, attr: str) -> list[str]:
@@ -336,7 +368,7 @@ def _decorator_methods(node: ast.FunctionDef | ast.AsyncFunctionDef, attr: str) 
 def _detect_function_handler(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | None:
     info = _detect_handler_kind(fn, spec)
     if info is not None:
-        info.auth = _looks_authenticated(fn)
+        info.auth = _auth_evidence(fn)
         if not info.methods and fn.node is not None:
             for dec in fn.node.decorator_list:  # DRF @api_view(["GET", "POST"])
                 if isinstance(dec, ast.Call) and dec.args and isinstance(dec.args[0], ast.List):

@@ -17,14 +17,23 @@ SEV_LABELS = {s.value: s.label for s in Severity}
 
 
 def latest_scans(db: Session, project_ids: list[str]) -> dict[str, Scan]:
-    """Most recent completed full-upload scan for each project."""
-    out: dict[str, Scan] = {}
-    for pid in project_ids:
-        scan = db.scalar(
-            select(Scan).where(Scan.project_id == pid, Scan.status == "completed", Scan.source_type == "upload")
-            .order_by(Scan.created_at.desc()).limit(1))
-        if scan is not None:
-            out[pid] = scan
+    """Most recent completed full-upload scan for each project (one query, however many projects)."""
+    return {pid: scans[0] for pid, scans in recent_scans(db, project_ids, 1).items()}
+
+
+def recent_scans(db: Session, project_ids: list[str], per_project: int) -> dict[str, list[Scan]]:
+    """Up to ``per_project`` most recent completed full-upload scans of each project, newest first."""
+    if not project_ids:
+        return {}
+    rank = func.row_number().over(partition_by=Scan.project_id, order_by=Scan.created_at.desc()).label("rank")
+    ranked = (select(Scan.id.label("id"), rank)
+              .where(Scan.project_id.in_(project_ids), Scan.status == "completed", Scan.source_type == "upload")
+              .subquery())
+    rows = db.scalars(select(Scan).join(ranked, Scan.id == ranked.c.id).where(ranked.c.rank <= per_project)
+                      .order_by(Scan.project_id, Scan.created_at.desc()))
+    out: dict[str, list[Scan]] = {}
+    for scan in rows:
+        out.setdefault(scan.project_id, []).append(scan)
     return out
 
 
@@ -42,7 +51,21 @@ def active_counts(db: Session, scan_ids: list[str]) -> dict[str, dict[str, int]]
     return result
 
 
+def weighted_risks(db: Session, scan_ids: list[str]) -> dict[str, float]:
+    """Risk score of each scan (confidence-weighted active findings), in one query."""
+    weighted: dict[str, dict[int, float]] = {sid: defaultdict(float) for sid in scan_ids}
+    if scan_ids:
+        rows = db.execute(
+            select(FindingRecord.scan_id, FindingRecord.severity, FindingRecord.confidence, func.count())
+            .where(FindingRecord.scan_id.in_(scan_ids), FindingRecord.status.in_(ACTIVE_STATUSES))
+            .group_by(FindingRecord.scan_id, FindingRecord.severity, FindingRecord.confidence))
+        for sid, sev, conf, n in rows:
+            weighted[sid][sev] += n * scoring.CONFIDENCE_FACTOR[conf]
+    return {sid: scoring.risk_score(w) for sid, w in weighted.items()}
+
+
 def weighted_risk(db: Session, scan_ids: list[str]) -> float:
+    """Combined risk score of several scans."""
     if not scan_ids:
         return 0.0
     rows = db.execute(

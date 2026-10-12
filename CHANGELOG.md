@@ -4,6 +4,14 @@
 
 - Attack-surface inventory: every discovered entry point (HTTP route, OpenAPI operation, CLI) is stored per scan and
   exposed through the API (migration `0002_entry_points`) and shown on the scan page with the findings reachable from each
+- Entry-point auth is evidence-based and tri-state: `required` with the evidence (`auth_via`: a decorator, an injected
+  credential, an in-handler check such as `token_validator()` / `abort(401)` / `is_authenticated`, or an OpenAPI
+  `security` requirement), otherwise `unknown` - never "public", because middleware is not modelled
+- Dashboard and project list issue a constant number of queries however many projects exist (window-function and
+  grouped queries instead of one query per project), guarded by a test
+- Web: attack-surface panel opens by default when something is exposed, with filter, "exposed only" and paging;
+  route-level code splitting (entry bundle 340 kB -> 249 kB); hidden source maps; trend-chart axis labels resolve to
+  seconds on short spans; dashboard cards no longer stretch to equal height
 - Web: redesigned shell (brand, breadcrumbs, account menu with theme and shortcuts), dashboard and project pages,
   data-flow graph view for findings
 

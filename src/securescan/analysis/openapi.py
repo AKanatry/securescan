@@ -23,7 +23,7 @@ from typing import Any
 import yaml
 
 from securescan.analysis.project import Project
-from securescan.analysis.scope import FuncInfo, HandlerInfo
+from securescan.analysis.scope import FuncInfo, HandlerInfo, _auth_evidence
 
 SPEC_FILENAME = re.compile(r"(openapi|swagger)[^/]*\.(ya?ml|json)$", re.I)
 _METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
@@ -93,10 +93,34 @@ def operations(doc: dict[str, Any]) -> list[tuple[str, dict[str, str | None], st
     return out
 
 
+def security_evidence(doc: dict[str, Any]) -> dict[tuple[str, str], str]:
+    """``{(path, METHOD): "OpenAPI <schemes>"}`` for operations that declare a security requirement.
+
+    An operation-level ``security`` overrides the document-level one; an empty list (explicitly public) yields nothing.
+    """
+
+    def schemes(requirements: Any) -> str:
+        names = sorted({str(n) for r in requirements or [] if isinstance(r, dict) for n in r})
+        return f"OpenAPI {', '.join(names)}" if names else ""
+
+    default = schemes(doc.get("security"))
+    out: dict[tuple[str, str], str] = {}
+    for api_path, path_item in doc.get("paths", {}).items():
+        path_item = _deref(doc, path_item)
+        for method, op in path_item.items():
+            if method not in _METHODS or not isinstance(op, dict):
+                continue
+            evidence = schemes(op["security"]) if "security" in op else default
+            if evidence:
+                out[(str(api_path), method.upper())] = evidence
+    return out
+
+
 def apply_specs(project: Project, specs: list[dict[str, Any]]) -> int:
     """Mark functions referenced by operationIds as HTTP handlers. Returns the number of handlers bound."""
     bound = 0
     for doc in specs:
+        secured = security_evidence(doc)
         for op_id, params, api_path, http_method in operations(doc):
             target = project.lookup_qualified(op_id)
             if not isinstance(target, FuncInfo):
@@ -105,9 +129,12 @@ def apply_specs(project: Project, specs: list[dict[str, Any]]) -> int:
             if not isinstance(target, FuncInfo):
                 continue
             conv = {n: ("int" if t in _VALIDATED_TYPES else None) for n, t in params.items()}
+            evidence = secured.get((api_path, http_method)) or _auth_evidence(target)
             if target.handler is None:
-                target.handler = HandlerInfo(kind="openapi", path_params=conv, route=api_path, methods=[http_method])
+                target.handler = HandlerInfo(kind="openapi", path_params=conv, route=api_path, methods=[http_method],
+                                             auth=evidence)
             else:
+                target.handler.auth = target.handler.auth or evidence
                 target.handler.path_params.update(conv)
                 target.handler.route = target.handler.route or api_path
                 if http_method not in target.handler.methods:

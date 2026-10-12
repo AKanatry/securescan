@@ -44,7 +44,8 @@ def build_entry_points(project: Project, spec: TaintSpec, findings: list[Finding
             "end_line": getattr(node, "end_lineno", node.lineno) or node.lineno,
             "route": h.route,
             "methods": h.methods,
-            "auth": h.auth,
+            "auth": "required" if h.auth else "unknown",  # never "public": middleware is not modelled
+            "auth_via": h.auth or None,
             "params": params,
             "findings": [],
             "severity": None,

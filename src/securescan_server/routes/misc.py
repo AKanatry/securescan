@@ -15,7 +15,7 @@ from securescan.rules.catalog import RULES_BY_NAME, all_rules, get_rule
 from securescan_server import scoring
 from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
 from securescan_server.models import FindingRecord, FindingState, Project, Scan, User
-from securescan_server.queries import SEV_LABELS, active_counts, latest_scans, weighted_risk
+from securescan_server.queries import SEV_LABELS, active_counts, recent_scans, weighted_risk, weighted_risks
 from securescan_server.schemas import DashboardOut, ProjectHealth, QueueItem, RuleOut, SnippetIn
 from securescan_server.service import ACTIVE_STATUSES
 
@@ -60,7 +60,8 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_sess
     projects = list(db.scalars(stmt))
     pids = [p.id for p in projects]
     names = {p.id: p.name for p in projects}
-    latest = latest_scans(db, pids)
+    history = recent_scans(db, pids, 8)
+    latest = {pid: scans[0] for pid, scans in history.items()}
     latest_ids = [s.id for s in latest.values()]
     counts_per_scan = active_counts(db, latest_ids)
     totals = {label: 0 for label in SEV_LABELS.values()}
@@ -122,16 +123,17 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_sess
                 .group_by(FindingRecord.owasp).order_by(func.count().desc())):
             owasp.append({"category": cat or "Uncategorised", "count": n, "max_severity": SEV_LABELS[sev]})
 
+    # one query each for the in-flight scan counts and the per-scan risk, however many projects
+    in_flight = dict(db.execute(select(Scan.project_id, func.count()).where(
+        Scan.project_id.in_(pids), Scan.status.in_(["queued", "running"])).group_by(Scan.project_id)).all()) if pids else {}
+    risks = weighted_risks(db, latest_ids)
     health: list[ProjectHealth] = []
     for p in projects:
-        done = list(db.scalars(select(Scan).where(Scan.project_id == p.id, Scan.source_type == "upload",
-                                                  Scan.status == "completed")
-                               .order_by(Scan.created_at.desc()).limit(8)))
-        running = db.scalar(select(func.count()).select_from(Scan)
-                            .where(Scan.project_id == p.id, Scan.status.in_(["queued", "running"]))) or 0
+        done = history.get(p.id, [])
+        running = in_flight.get(p.id, 0)
         cur = done[0] if done else None
         health.append(ProjectHealth(
-            id=p.id, name=p.name, grade=scoring.grade(weighted_risk(db, [cur.id])) if cur else None,
+            id=p.id, name=p.name, grade=scoring.grade(risks[cur.id]) if cur else None,
             risk_score=cur.risk_score if cur else 0.0, counts=counts_per_scan.get(cur.id, {}) if cur else {},
             total=sum(counts_per_scan.get(cur.id, {}).values()) if cur else 0, last_scan_id=cur.id if cur else None,
             last_scan_at=cur.created_at if cur else None, scanning=bool(running),

@@ -17,7 +17,7 @@ from securescan_server import scoring
 from securescan_server.archive import ArchiveError, extract_zip
 from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
 from securescan_server.models import FindingState, Project, Scan, User
-from securescan_server.queries import active_counts, latest_scans, weighted_risk
+from securescan_server.queries import active_counts, latest_scans, weighted_risk, weighted_risks
 from securescan_server.runner import SAFE_CONFIG_KEYS, sanitize_config
 from securescan_server.schemas import Page, ProjectIn, ProjectOut, ProjectPatch, ScanDetail, ScanSummary
 
@@ -35,13 +35,16 @@ def validate_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return sanitize_config(settings)
 
 
-def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dict[str, int] | None = None) -> ProjectOut:
+def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dict[str, int] | None = None,
+                risk: float | None = None, scan_count: int | None = None) -> ProjectOut:
+    """``counts``, ``risk`` and ``scan_count`` can be supplied by a caller that batched them for many projects."""
     out = ProjectOut.model_validate(p)
     if latest is not None:
         out.latest_scan = ScanSummary.model_validate(latest)
         out.active_counts = counts if counts is not None else active_counts(db, [latest.id])[latest.id]
-        out.grade = scoring.grade(weighted_risk(db, [latest.id]))
-    out.scan_count = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0
+        out.grade = scoring.grade(risk if risk is not None else weighted_risk(db, [latest.id]))
+    out.scan_count = scan_count if scan_count is not None else (
+        db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0)
     return out
 
 
@@ -51,9 +54,15 @@ def list_projects(user: User = Depends(current_user), db: Session = Depends(get_
     if user.role != "admin":
         stmt = stmt.where(Project.owner_id == user.id)
     projects = list(db.scalars(stmt))
-    latest = latest_scans(db, [p.id for p in projects])
-    counts = active_counts(db, [s.id for s in latest.values()])
-    return [project_out(db, p, latest.get(p.id), counts.get(latest[p.id].id) if p.id in latest else None)
+    pids = [p.id for p in projects]
+    latest = latest_scans(db, pids)
+    latest_ids = [s.id for s in latest.values()]
+    counts = active_counts(db, latest_ids)
+    risks = weighted_risks(db, latest_ids)
+    totals = dict(db.execute(select(Scan.project_id, func.count()).where(Scan.project_id.in_(pids))
+                             .group_by(Scan.project_id)).all()) if pids else {}
+    return [project_out(db, p, latest.get(p.id), counts.get(latest[p.id].id) if p.id in latest else None,
+                        risks.get(latest[p.id].id) if p.id in latest else None, totals.get(p.id, 0))
             for p in projects]
 
 
