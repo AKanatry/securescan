@@ -1,41 +1,45 @@
-/* Design tokens. Dark is the default; light follows the OS unless the user picks a theme explicitly.
-   Severity colours come from the validated status palette and are ALWAYS paired with a label + glyph. */
+/* Design tokens - the "Sentinel" identity: deep ink surfaces, a signal-teal accent and the validated status palette for
+   severity (always paired with a label and a glyph). Dark is the default; light follows the OS unless chosen. */
 
 :root {
   color-scheme: dark;
 
   /* surfaces */
-  --bg: #0a0c11;
-  --bg-elev: #0e1117;
-  --surface-1: #12151c;
-  --surface-2: #181c25;
-  --surface-3: #1f2430;
-  --overlay: rgba(4, 6, 10, 0.66);
+  --bg: #060a11;
+  --bg-elev: #0a1019;
+  --surface-1: #0e1520;
+  --surface-2: #131c2a;
+  --surface-3: #1b2638;
+  --overlay: rgba(3, 6, 11, 0.7);
 
   /* ink */
-  --text: #eceef4;
-  --text-2: #aab1c3;
-  --text-3: #868da3;
-  --text-on-accent: #ffffff;
+  --text: #e8eef8;
+  --text-2: #a8b7cc;
+  --text-3: #8696ad;
+  --text-on-accent: #04130f;
 
   /* lines */
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --grid: #232733;
-  --axis: #2e3340;
+  --border: rgba(160, 182, 214, 0.1);
+  --border-strong: rgba(160, 182, 214, 0.2);
+  --grid: #1c2636;
+  --axis: #2a374b;
 
   /* brand */
-  --accent: #7c8cff;
-  --accent-strong: #a0abff;
-  --accent-solid: #5262ee;
-  --accent-bg: rgba(124, 140, 255, 0.14);
-  --accent-ring: rgba(124, 140, 255, 0.45);
+  --accent: #2dd4bf;
+  --accent-strong: #5eead4;
+  --accent-solid: #2dd4bf;
+  --accent-2: #38bdf8;
+  --accent-bg: rgba(45, 212, 191, 0.12);
+  --accent-ring: rgba(45, 212, 191, 0.42);
+  --brand-grad: linear-gradient(135deg, #5eead4 0%, #2dd4bf 45%, #38bdf8 100%);
+  --glow: radial-gradient(900px 380px at 18% -8%, rgba(45, 212, 191, 0.13), transparent 70%),
+    radial-gradient(700px 320px at 92% -12%, rgba(56, 189, 248, 0.1), transparent 70%);
 
   /* semantic */
-  --good: #2fbf71;
-  --good-bg: rgba(47, 191, 113, 0.14);
-  --danger: #ef5a5f;
-  --danger-bg: rgba(239, 90, 95, 0.14);
+  --good: #34d399;
+  --good-bg: rgba(52, 211, 153, 0.13);
+  --danger: #f06a6f;
+  --danger-bg: rgba(240, 106, 111, 0.14);
 
   /* severity (status palette) */
   --sev-critical: #d03b3b;
@@ -51,13 +55,13 @@
   --sev-critical-fg: #f07272; /* critical as *text* on dark surfaces (the mark colour is for fills) */
 
   /* code */
-  --code-bg: #0d1016;
-  --code-line-hl: rgba(124, 140, 255, 0.10);
+  --code-bg: #0a0f18;
+  --code-line-hl: rgba(45, 212, 191, 0.09);
   --code-keyword: #c792ea;
   --code-string: #8bd49c;
   --code-number: #f2b27a;
-  --code-comment: #8b93a9;
-  --code-ln: #8a91a8;
+  --code-comment: #8b97ad;
+  --code-ln: #8896ad;
   --code-func: #82aaff;
   --code-builtin: #7fdbca;
   --code-deco: #f2c97d;
@@ -68,8 +72,9 @@
   --r-lg: 14px;
   --r-xl: 20px;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.45);
-  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.6);
+  --card-edge: inset 0 1px 0 rgba(255, 255, 255, 0.035);
 
   /* type */
   --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -80,33 +85,38 @@
   --dur: 160ms;
 
   /* layout */
-  --sidebar-w: 248px;
-  --topbar-h: 60px;
+  --sidebar-w: 256px;
+  --topbar-h: 64px;
+  --series-1: #3987e5;
 }
 
 @media (prefers-color-scheme: light) {
   :root:where(:not([data-theme="dark"])) {
     color-scheme: light;
-    --bg: #f3f4f8;
-    --bg-elev: #f8f9fc;
+    --bg: #f2f5f9;
+    --bg-elev: #f8fafc;
     --surface-1: #ffffff;
-    --surface-2: #f7f8fb;
-    --surface-3: #eceef5;
-    --overlay: rgba(15, 20, 40, 0.42);
-    --text: #12151f;
-    --text-2: #4a5167;
-    --text-3: #5f677c;
-    --border: rgba(15, 20, 40, 0.09);
-    --border-strong: rgba(15, 20, 40, 0.17);
-    --grid: #e4e6ee;
-    --axis: #c9cdd9;
-    --accent: #4f46e5;
-    --accent-strong: #4338ca;
-    --accent-solid: #4f46e5;
-    --accent-bg: rgba(79, 70, 229, 0.09);
-    --accent-ring: rgba(79, 70, 229, 0.35);
+    --surface-2: #f6f8fb;
+    --surface-3: #e8edf4;
+    --overlay: rgba(10, 18, 32, 0.42);
+    --text: #0a1220;
+    --text-2: #3d4b61;
+    --text-3: #576580;
+    --text-on-accent: #ffffff;
+    --border: rgba(10, 18, 32, 0.09);
+    --border-strong: rgba(10, 18, 32, 0.18);
+    --grid: #e2e8f0;
+    --axis: #c6cfdc;
+    --accent: #0f766e;
+    --accent-strong: #0b5f58;
+    --accent-solid: #0f766e;
+    --accent-2: #0369a1;
+    --accent-bg: rgba(15, 118, 110, 0.09);
+    --accent-ring: rgba(15, 118, 110, 0.35);
+    --glow: radial-gradient(900px 380px at 18% -8%, rgba(45, 212, 191, 0.16), transparent 70%),
+      radial-gradient(700px 320px at 92% -12%, rgba(56, 189, 248, 0.12), transparent 70%);
     --good: #087a40;
-    --good-bg: rgba(11, 138, 74, 0.1);
+    --good-bg: rgba(8, 122, 64, 0.1);
     --danger: #c9302c;
     --danger-bg: rgba(201, 48, 44, 0.09);
     --sev-low: #2a78d6;
@@ -116,8 +126,8 @@
     --sev-medium-bg: rgba(250, 178, 25, 0.2);
     --sev-low-bg: rgba(42, 120, 214, 0.1);
     --sev-info-bg: rgba(137, 135, 129, 0.16);
-    --code-bg: #f6f7fb;
-    --code-line-hl: rgba(79, 70, 229, 0.08);
+    --code-bg: #f4f7fb;
+    --code-line-hl: rgba(15, 118, 110, 0.08);
     --code-keyword: #6e27b0;
     --code-string: #175f2d;
     --code-number: #8f400b;
@@ -126,34 +136,40 @@
     --code-func: #1b479d;
     --code-builtin: #085f54;
     --code-deco: #7a4e00;
-    --shadow-1: 0 1px 2px rgba(15, 20, 40, 0.08);
-    --shadow-2: 0 8px 28px rgba(15, 20, 40, 0.12);
-    --shadow-pop: 0 16px 48px rgba(15, 20, 40, 0.2);
+    --shadow-1: 0 1px 2px rgba(10, 18, 32, 0.08);
+    --shadow-2: 0 10px 30px rgba(10, 18, 32, 0.12);
+    --shadow-pop: 0 18px 50px rgba(10, 18, 32, 0.2);
+    --card-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    --series-1: #2a78d6;
   }
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f3f4f8;
-  --bg-elev: #f8f9fc;
+  --bg: #f2f5f9;
+  --bg-elev: #f8fafc;
   --surface-1: #ffffff;
-  --surface-2: #f7f8fb;
-  --surface-3: #eceef5;
-  --overlay: rgba(15, 20, 40, 0.42);
-  --text: #12151f;
-  --text-2: #4a5167;
-  --text-3: #5f677c;
-  --border: rgba(15, 20, 40, 0.09);
-  --border-strong: rgba(15, 20, 40, 0.17);
-  --grid: #e4e6ee;
-  --axis: #c9cdd9;
-  --accent: #4f46e5;
-  --accent-strong: #4338ca;
-  --accent-solid: #4f46e5;
-  --accent-bg: rgba(79, 70, 229, 0.09);
-  --accent-ring: rgba(79, 70, 229, 0.35);
+  --surface-2: #f6f8fb;
+  --surface-3: #e8edf4;
+  --overlay: rgba(10, 18, 32, 0.42);
+  --text: #0a1220;
+  --text-2: #3d4b61;
+  --text-3: #576580;
+  --text-on-accent: #ffffff;
+  --border: rgba(10, 18, 32, 0.09);
+  --border-strong: rgba(10, 18, 32, 0.18);
+  --grid: #e2e8f0;
+  --axis: #c6cfdc;
+  --accent: #0f766e;
+  --accent-strong: #0b5f58;
+  --accent-solid: #0f766e;
+  --accent-2: #0369a1;
+  --accent-bg: rgba(15, 118, 110, 0.09);
+  --accent-ring: rgba(15, 118, 110, 0.35);
+  --glow: radial-gradient(900px 380px at 18% -8%, rgba(45, 212, 191, 0.16), transparent 70%),
+    radial-gradient(700px 320px at 92% -12%, rgba(56, 189, 248, 0.12), transparent 70%);
   --good: #087a40;
-  --good-bg: rgba(11, 138, 74, 0.1);
+  --good-bg: rgba(8, 122, 64, 0.1);
   --danger: #c9302c;
   --danger-bg: rgba(201, 48, 44, 0.09);
   --sev-low: #2a78d6;
@@ -163,17 +179,19 @@
   --sev-medium-bg: rgba(250, 178, 25, 0.2);
   --sev-low-bg: rgba(42, 120, 214, 0.1);
   --sev-info-bg: rgba(137, 135, 129, 0.16);
-  --code-bg: #f6f7fb;
-  --code-line-hl: rgba(79, 70, 229, 0.08);
+  --code-bg: #f4f7fb;
+  --code-line-hl: rgba(15, 118, 110, 0.08);
   --code-keyword: #6e27b0;
   --code-string: #175f2d;
   --code-number: #8f400b;
   --code-comment: #505970;
-    --code-ln: #4a5167;
+  --code-ln: #4a5167;
   --code-func: #1b479d;
   --code-builtin: #085f54;
   --code-deco: #7a4e00;
-  --shadow-1: 0 1px 2px rgba(15, 20, 40, 0.08);
-  --shadow-2: 0 8px 28px rgba(15, 20, 40, 0.12);
-  --shadow-pop: 0 16px 48px rgba(15, 20, 40, 0.2);
+  --shadow-1: 0 1px 2px rgba(10, 18, 32, 0.08);
+  --shadow-2: 0 10px 30px rgba(10, 18, 32, 0.12);
+  --shadow-pop: 0 18px 50px rgba(10, 18, 32, 0.2);
+  --card-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --series-1: #2a78d6;
 }

@@ -20,7 +20,12 @@ async function login(page: Page) {
   await page.fill("#email", EMAIL);
   await page.fill("#password", PASSWORD);
   await page.click("button[type=submit]");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible(); // signed in (the session is established)
+  await expect(page.getByRole("button", { name: /Account menu/ })).toBeVisible(); // signed in (the session is established)
+}
+
+async function signOut(page: Page) {
+  await page.getByRole("button", { name: /Account menu/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
 }
 
 test.describe.configure({ mode: "serial" });
@@ -35,7 +40,7 @@ test("registration, session persistence and sign out", async ({ page }) => {
   await register(page);
   await page.reload(); // the httpOnly refresh cookie restores the session
   await expect(page.getByRole("heading", { name: /Welcome/ })).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await expect(page).toHaveURL(/\/login/);
   await page.fill("#email", EMAIL);
   await page.fill("#password", "wrong password!!");

@@ -1,60 +1,68 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  BookOpenCheck,
-  FlaskConical,
-  FolderGit2,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  Search,
-  ShieldCheck,
-  Sun,
-} from "lucide-react";
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { BookOpenCheck, FlaskConical, FolderGit2, LayoutDashboard, Menu, Plus, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "@/api/client";
-import { useAuth } from "@/context/auth";
-import { useTheme } from "@/context/theme";
+import { Logo } from "@/components/brand/Logo";
+import { Breadcrumbs } from "./Breadcrumbs";
 import { CommandPalette } from "./CommandPalette";
+import { NewScanModal, ShortcutsModal } from "./Dialogs";
+import { UserMenu } from "./UserMenu";
 
 const NAV = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/projects", label: "Projects", icon: FolderGit2 },
-  { to: "/playground", label: "Playground", icon: FlaskConical },
-  { to: "/rules", label: "Rules", icon: BookOpenCheck },
+  { group: "Overview", items: [
+    { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+    { to: "/projects", label: "Projects", icon: FolderGit2 },
+  ] },
+  { group: "Tools", items: [
+    { to: "/playground", label: "Playground", icon: FlaskConical },
+    { to: "/rules", label: "Rule catalogue", icon: BookOpenCheck },
+  ] },
 ];
 
-export function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <span className="logo-mark" style={{ width: size, height: size }} aria-hidden>
-      <ShieldCheck />
-    </span>
-  );
-}
+const GO_KEYS: Record<string, string> = { d: "/", p: "/projects", y: "/playground", r: "/rules" };
 
 export function Shell() {
-  const { user, logout } = useAuth();
-  const { choice, cycle } = useTheme();
-  const [open, setOpen] = useState(false);
-  const [palette, setPalette] = useState(false);
+  const nav = useNavigate();
   const loc = useLocation();
+  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<"palette" | "scan" | "keys" | null>(null);
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, staleTime: 30_000 });
+  const pendingG = useRef<number | null>(null);
 
   useEffect(() => setOpen(false), [loc.pathname]);
+
   useEffect(() => {
+    const typing = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], [role=dialog]");
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPalette((p) => !p);
+        setDialog((d) => (d === "palette" ? null : "palette"));
+        return;
+      }
+      if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (pendingG.current !== null) {
+        window.clearTimeout(pendingG.current);
+        pendingG.current = null;
+        const dest = GO_KEYS[e.key];
+        if (dest) {
+          e.preventDefault();
+          nav(dest);
+          return;
+        }
+      }
+      if (e.key === "g") pendingG.current = window.setTimeout(() => (pendingG.current = null), 900);
+      else if (e.key === "n") {
+        e.preventDefault();
+        setDialog("scan");
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setDialog("keys");
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
-  const ThemeIcon = choice === "system" ? Monitor : choice === "light" ? Sun : Moon;
+  }, [nav]);
 
   return (
     <div className="shell">
@@ -63,75 +71,77 @@ export function Shell() {
       </a>
       <aside className="sidebar" data-open={open || undefined} aria-label="Primary">
         <div className="sidebar-brand">
-          <Logo />
-          <span>SecureScan</span>
+          <NavLink to="/" aria-label="SecureScan home">
+            <Logo size={34} />
+          </NavLink>
+          <button className="btn btn--ghost btn--icon btn--sm sidebar-close" onClick={() => setOpen(false)} aria-label="Close navigation">
+            <X />
+          </button>
         </div>
-        <button className="sidebar-search" onClick={() => setPalette(true)} aria-label="Open command palette">
-          <Search aria-hidden />
-          <span>Search…</span>
-          <kbd>Ctrl K</kbd>
+
+        <button className="sidebar-cta" onClick={() => setDialog("scan")}>
+          <Plus aria-hidden /> New scan <kbd>N</kbd>
         </button>
-        <nav className="sidebar-nav">
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">
-              <n.icon aria-hidden />
-              {n.label}
-            </NavLink>
-          ))}
-        </nav>
+
+        {NAV.map((g) => (
+          <nav key={g.group} className="sidebar-group" aria-label={g.group}>
+            <div className="sidebar-section-title">{g.group}</div>
+            {g.items.map((n) => (
+              <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">
+                <n.icon aria-hidden />
+                {n.label}
+              </NavLink>
+            ))}
+          </nav>
+        ))}
+
         {projects.data && projects.data.length > 0 && (
-          <div className="sidebar-section">
+          <nav className="sidebar-group" aria-label="Recent projects">
             <div className="sidebar-section-title">Projects</div>
-            <nav className="sidebar-nav">
-              {projects.data.slice(0, 6).map((p) => (
-                <NavLink key={p.id} to={`/projects/${p.id}`} className="nav-link nav-link--sub">
-                  <span className={`dot-grade grade--${p.grade && "ABCDF".includes(p.grade) ? p.grade : "none"}`} aria-hidden />
-                  <span className="truncate">{p.name}</span>
-                </NavLink>
-              ))}
-            </nav>
-          </div>
+            {projects.data.slice(0, 7).map((p) => (
+              <NavLink key={p.id} to={`/projects/${p.id}`} className="nav-link nav-link--sub">
+                <span className={`dot-grade grade--${p.grade && "ABCDF".includes(p.grade) ? p.grade : "none"}`} aria-hidden />
+                <span className="truncate">{p.name}</span>
+                {p.grade && <span className="nav-grade">{p.grade}</span>}
+              </NavLink>
+            ))}
+          </nav>
         )}
         <div className="sidebar-foot">
-          <div className="user-card">
-            <span className="avatar" aria-hidden>
-              {(user?.display_name || user?.email || "?").slice(0, 1).toUpperCase()}
-            </span>
-            <div className="user-meta">
-              <strong className="truncate">{user?.display_name}</strong>
-              <span className="muted truncate">{user?.email}</span>
-            </div>
-          </div>
-          <div className="sidebar-actions">
-            <button className="btn btn--ghost btn--sm" onClick={cycle} aria-label={`Theme: ${choice}. Click to change.`} title={`Theme: ${choice}`}>
-              <ThemeIcon /> <span className="capitalize">{choice}</span>
-            </button>
-            <button className="btn btn--ghost btn--sm" onClick={() => logout()} aria-label="Sign out">
-              <LogOut /> Sign out
-            </button>
-          </div>
+          <button className="sidebar-hint" onClick={() => setDialog("keys")}>
+            Press <kbd>?</kbd> for shortcuts
+          </button>
         </div>
       </aside>
       {open && <div className="scrim" onClick={() => setOpen(false)} aria-hidden />}
 
       <div className="main-col">
         <header className="topbar">
-          <button className="btn btn--ghost btn--icon" onClick={() => setOpen(true)} aria-label="Open navigation">
+          <button className="btn btn--ghost btn--icon topbar-menu" onClick={() => setOpen(true)} aria-label="Open navigation">
             <Menu />
           </button>
-          <div className="topbar-brand">
-            <Logo size={26} />
-            <span>SecureScan</span>
-          </div>
-          <button className="btn btn--ghost btn--icon" onClick={() => setPalette(true)} aria-label="Search">
-            <Search />
+          <Breadcrumbs />
+          <button className="topbar-search" onClick={() => setDialog("palette")} aria-label="Search and commands">
+            <Search aria-hidden />
+            <span>Search projects, pages, commands…</span>
+            <kbd>Ctrl K</kbd>
           </button>
+          <div className="topbar-actions">
+            <button className="btn btn--primary btn--sm topbar-scan" onClick={() => setDialog("scan")}>
+              <Plus /> <span>New scan</span>
+            </button>
+            <UserMenu onShortcuts={() => setDialog("keys")} />
+          </div>
         </header>
         <main id="main" className="main" tabIndex={-1}>
-          <Outlet />
+          <div key={loc.pathname} className="page">
+            <Outlet />
+          </div>
         </main>
       </div>
-      {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      {dialog === "palette" && <CommandPalette onClose={() => setDialog(null)} />}
+      {dialog === "scan" && <NewScanModal onClose={() => setDialog(null)} />}
+      {dialog === "keys" && <ShortcutsModal onClose={() => setDialog(null)} />}
     </div>
   );
 }

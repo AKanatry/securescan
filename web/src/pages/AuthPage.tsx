@@ -3,7 +3,7 @@ import { ArrowRight, Eye, EyeOff, GitBranch, Lock, ScanSearch, Sparkles } from "
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { ApiError } from "@/api/client";
-import { Logo } from "@/components/layout/Shell";
+import { Logo } from "@/components/brand/Logo";
 import { Field, Spinner } from "@/components/ui/primitives";
 import { useAuth } from "@/context/auth";
 
@@ -12,18 +12,18 @@ function FlowIllustration() {
     <svg className="flow-art" viewBox="0 0 480 210" role="img" aria-label="A tainted value flowing from a request into a SQL query">
       <defs>
         <linearGradient id="fa" x1="0" x2="1">
-          <stop offset="0" stopColor="#7c8cff" />
-          <stop offset="1" stopColor="#ef5a5f" />
+          <stop offset="0" stopColor="#5eead4" />
+          <stop offset="1" stopColor="#f06a6f" />
         </linearGradient>
       </defs>
       <path d="M110 52 C 190 52, 190 105, 250 105 S 330 158, 400 158" fill="none" stroke="url(#fa)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="6 8" className="flow-dash" />
       {[
-        { x: 110, y: 52, t: "request.args['id']", k: "source", c: "#7c8cff" },
-        { x: 250, y: 105, t: "q = f\"… {uid}\"", k: "flows into", c: "#a8b0d0" },
-        { x: 400, y: 158, t: "cursor.execute(q)", k: "sink", c: "#ef5a5f" },
+        { x: 110, y: 52, t: "request.args['id']", k: "source", c: "#5eead4" },
+        { x: 250, y: 105, t: "q = f\"… {uid}\"", k: "flows into", c: "#9fb4d0" },
+        { x: 400, y: 158, t: "cursor.execute(q)", k: "sink", c: "#f06a6f" },
       ].map((n) => (
         <g key={n.t}>
-          <circle cx={n.x} cy={n.y} r="9" fill="#0e1117" stroke={n.c} strokeWidth="2.5" />
+          <circle cx={n.x} cy={n.y} r="9" fill="#050a12" stroke={n.c} strokeWidth="2.5" />
           <circle cx={n.x} cy={n.y} r="3.5" fill={n.c} />
           <text x={n.x} y={n.y - 20} textAnchor="middle" className="flow-art-kind">{n.k}</text>
           <text x={n.x} y={n.y + 30} textAnchor="middle" className="flow-art-code">{n.t}</text>
@@ -58,10 +58,7 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
   return (
     <div className="auth">
       <section className="auth-hero" aria-hidden={false}>
-        <div className="auth-brand">
-          <Logo size={34} />
-          <span>SecureScan</span>
-        </div>
+        <Logo size={40} />
         <div className="auth-pitch">
           <h1>
             Find the vulnerability.

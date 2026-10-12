@@ -215,6 +215,57 @@ export interface Dashboard {
     fixed: number;
   }[];
   mean_days_to_fix: number | null;
+  priority_queue: QueueItem[];
+  owasp: { category: string; count: number; max_severity: Severity }[];
+  projects_health: ProjectHealth[];
+  new_since_last: number;
+  fixed_since_last: number;
+}
+
+export interface QueueItem {
+  id: string;
+  scan_id: string;
+  project_id: string;
+  project: string;
+  rule_id: string;
+  title: string;
+  severity: Severity;
+  file: string;
+  line: number;
+  priority: number;
+  is_new: boolean;
+}
+
+export interface ProjectHealth {
+  id: string;
+  name: string;
+  grade: string | null;
+  risk_score: number;
+  counts: Counts;
+  total: number;
+  last_scan_id: string | null;
+  last_scan_at: string | null;
+  scanning: boolean;
+  trend: number[];
+  delta: number | null;
+  new: number;
+  fixed: number;
+}
+
+export interface SurfaceEntry {
+  id: string;
+  kind: string;
+  name: string;
+  file: string;
+  line: number;
+  end_line: number;
+  route: string | null;
+  methods: string[];
+  auth: boolean;
+  params: { name: string; validated: boolean }[];
+  counts: Counts;
+  severity: Severity | null;
+  findings: { id: string; title: string; severity: Severity; line: number; file: string }[];
 }
 
 export interface PlaygroundResult {
