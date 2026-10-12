@@ -140,6 +140,9 @@ def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> li
         if holds and ctx.const_collection(right):
             key = target_key(left, ctx)
             return [(key, _ALL, None)] if key else []
+        if holds and isinstance(right, ast.Attribute) and right.attr == "parents":
+            key = target_key(right.value, ctx)  # `base in resolved.parents`
+            return [(key, _PATH, NORMALIZED)] if key else []
         # `".." not in x`: after the check x cannot contain a traversal sequence
         if not holds and isinstance(left, ast.Constant) and left.value in {"..", "../", "/"}:
             key = target_key(right, ctx)

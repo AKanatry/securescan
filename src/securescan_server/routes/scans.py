@@ -70,7 +70,7 @@ def delete_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContex
         raise HTTPException(409, "cancel the scan before deleting it")
     db.delete(scan)
     db.flush()
-    shutil.rmtree(ctx.settings.sources_dir / scan_id, ignore_errors=True)
+    shutil.rmtree(ctx.settings.sources_dir / scan.id, ignore_errors=True)  # the DB row's id, not the URL value
 
 
 SORTS = {

@@ -39,10 +39,17 @@ def _severity(rule_severity: str, hit: Hit) -> Severity:
     return sev
 
 
-def hits_to_findings(hits: list[Hit]) -> list[Finding]:
+# Classes where the attacker must be a *remote* party: a local user (CLI arguments, environment) already controls
+# the machine, so e.g. "the CLI opens the path the user typed" is not a vulnerability.
+LOCAL_IRRELEVANT = frozenset({"path-traversal", "ssrf", "open-redirect", "xss", "ssti", "xxe", "redos"})
+
+
+def hits_to_findings(hits: list[Hit], audit: bool = False) -> list[Finding]:
     """One finding per (rule, sink location); alternative sources become additional traces."""
     groups: dict[tuple, list[Hit]] = {}
     for h in hits:
+        if not audit and h.fact.trust == "local" and h.vuln in LOCAL_IRRELEVANT:
+            continue
         key = (h.vuln, h.location.file, h.location.line, h.location.col)
         groups.setdefault(key, []).append(h)
     out: list[Finding] = []

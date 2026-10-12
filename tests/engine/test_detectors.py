@@ -105,7 +105,16 @@ def test_github_token_detected():
 
 
 def test_private_key_detected():
-    assert "SS041" in rule_ids('K = """-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----"""\n')
+    body = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB"
+    multi = "K = '''-----BEGIN RSA PRIVATE KEY-----" + chr(10) + body + chr(10) + "-----END RSA PRIVATE KEY-----'''" + chr(10)
+    assert "SS041" in rule_ids(multi)
+    escaped = 'K = "-----BEGIN PRIVATE KEY-----' + chr(92) + "n" + body + chr(92) + 'n-----END PRIVATE KEY-----"'
+    assert "SS041" in rule_ids(escaped)
+
+
+def test_private_key_marker_without_a_key_body_is_not_reported():
+    code = "import re" + chr(10) + 'PEM = re.compile("-----BEGIN RSA PRIVATE KEY-----")' + chr(10) + 'HEADER = "-----BEGIN PRIVATE KEY-----"' + chr(10)
+    assert "SS041" not in rule_ids(code)
 
 
 @pytest.mark.parametrize("code", [

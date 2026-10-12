@@ -117,9 +117,16 @@ def v_cli_argv():
 
 
 @app.route("/c15")
-def v_compile():
-    code = compile(request.form["src"], "<s>", "exec")  # VULN: SS003
-    return str(code)
+def v_compile_then_exec():
+    code = compile(request.form["src"], "<s>", "exec")
+    exec(code)  # VULN: SS003
+    return "ok"
+
+
+@app.route("/cs0")
+def s_compile_only():
+    code = compile(request.form["src"], "<s>", "exec")  # syntax check, never executed
+    return str(len(code.co_code))
 
 
 # ------------------------------------------------------------------ safe

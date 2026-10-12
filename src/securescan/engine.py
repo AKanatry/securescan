@@ -186,7 +186,7 @@ class Scanner:
         engine.run()
         stats.functions_analyzed = len(engine.results)
         stats.taint_iterations = engine.ctx.iterations
-        findings.extend(hits_to_findings(engine.all_hits()))
+        findings.extend(hits_to_findings(engine.all_hits(), self.config.audit))
         if self.config.audit:
             findings.extend(unresolved_param_findings(engine, project))
         for key, msg in engine.errors:

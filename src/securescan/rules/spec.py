@@ -117,6 +117,7 @@ class TaintSpec:
     types: dict[str, str] = field(default_factory=dict)
     mutators: frozenset[str] = frozenset()
     neutral_methods: frozenset[str] = frozenset()
+    query_builder_methods: frozenset[str] = frozenset()
     handlers: HandlerSpec = field(default_factory=HandlerSpec)
 
     def merge(self, raw: dict[str, Any]) -> None:
@@ -152,6 +153,7 @@ class TaintSpec:
         self.types.update(raw.get("types", {}) or {})
         self.mutators = self.mutators | frozenset(raw.get("mutators", []) or [])
         self.neutral_methods = self.neutral_methods | frozenset(raw.get("neutral_methods", []) or [])
+        self.query_builder_methods = self.query_builder_methods | frozenset(raw.get("query_builder_methods", []) or [])
         h = raw.get("handlers")
         if h:
             hs = self.handlers

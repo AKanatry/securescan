@@ -60,6 +60,7 @@ class ParamInfo:
     index: int
     kind: str  # pos | vararg | kwonly | kwarg
     annotation: str | None = None  # qualified name of a simple annotation
+    injected: bool = False  # supplied by a dependency-injection framework (FastAPI Depends), not by the client
 
 
 @dataclass(slots=True)
@@ -224,15 +225,36 @@ def _chain(node: ast.AST) -> list[str] | None:
     return None
 
 
+_INJECTORS = frozenset({"Depends", "Security", "Provide", "Inject"})
+
+
+def _is_injection(node: ast.expr | None) -> bool:
+    """``= Depends(get_db)`` style defaults and ``Annotated[T, Depends(...)]`` metadata."""
+    if isinstance(node, ast.Call):
+        chain = _chain(node.func)
+        return bool(chain) and chain[-1] in _INJECTORS
+    if isinstance(node, ast.Subscript):
+        inner = node.slice
+        elts = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+        return any(_is_injection(e) for e in elts[1:])
+    return False
+
+
 def _params(node: ast.FunctionDef | ast.AsyncFunctionDef, module: ModuleInfo) -> list[ParamInfo]:
     a = node.args
     out: list[ParamInfo] = []
-    for arg in [*a.posonlyargs, *a.args]:
-        out.append(ParamInfo(arg.arg, len(out), "pos", _annotation_name(arg.annotation, module)))
+    positional = [*a.posonlyargs, *a.args]
+    defaults: list[ast.expr | None] = [None] * (len(positional) - len(a.defaults)) + list(a.defaults)
+    for arg, default in zip(positional, defaults, strict=True):
+        p = ParamInfo(arg.arg, len(out), "pos", _annotation_name(arg.annotation, module))
+        p.injected = _is_injection(default) or _is_injection(arg.annotation)
+        out.append(p)
     if a.vararg:
         out.append(ParamInfo(a.vararg.arg, len(out), "vararg", None))
-    for arg in a.kwonlyargs:
-        out.append(ParamInfo(arg.arg, len(out), "kwonly", _annotation_name(arg.annotation, module)))
+    for arg, default in zip(a.kwonlyargs, a.kw_defaults, strict=True):
+        p = ParamInfo(arg.arg, len(out), "kwonly", _annotation_name(arg.annotation, module))
+        p.injected = _is_injection(default) or _is_injection(arg.annotation)
+        out.append(p)
     if a.kwarg:
         out.append(ParamInfo(a.kwarg.arg, len(out), "kwarg", None))
     return out

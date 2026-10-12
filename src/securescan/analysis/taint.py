@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
-from securescan.analysis.guards import GuardContext, guard_effects
+from securescan.analysis.guards import NORMALIZED, GuardContext, guard_effects
 from securescan.analysis.lattice import (
     EMPTY,
     OPAQUE,
@@ -35,7 +35,7 @@ from securescan.analysis.lattice import (
     ts_sanitize,
     ts_union,
 )
-from securescan.analysis.project import UNKNOWN, Project, Resolved
+from securescan.analysis.project import STATEMENT_TYPE, UNKNOWN, Project, Resolved
 from securescan.analysis.scope import FuncInfo
 from securescan.model import Location, TraceStep
 from securescan.rules.spec import ALL, NameMatcher, SinkSpec, TaintSpec
@@ -247,7 +247,7 @@ class FunctionAnalyzer:
             facts: list[Taint] = []
             if not fn.is_module_body:
                 facts.append(Taint(PARAM, (PARAM, p.index), frozenset(), ()))
-            if h is not None and p.name != fn.self_name and p.name not in {"self", "cls"}:
+            if h is not None and p.name != fn.self_name and p.name not in {"self", "cls"} and not p.injected:
                 real = self.handler_param_taint(p, h)
                 if real is not None:
                     facts = [real]
@@ -591,6 +591,11 @@ class FunctionAnalyzer:
             return ts_union(result, applied)
         if isinstance(func, ast.Attribute) and func.attr in self.spec.neutral_methods:
             return result
+        if isinstance(func, ast.Attribute) and func.attr == "relative_to":
+            key = self.q.chain_key(func.value)  # `p.relative_to(base)` raised no exception => p stays inside base
+            if key and key in st:
+                st[key] = ts_from([t.sanitize(frozenset({"path-traversal"})) if NORMALIZED in t.sanitized else t
+                                   for t in st[key].values()])
         # 5. in-place mutators (list.append, dict.update, ...)
         if isinstance(func, ast.Attribute) and func.attr in self.spec.mutators:
             key = self.q.chain_key(func.value)
@@ -604,6 +609,9 @@ class FunctionAnalyzer:
                     "assign", node, f"Added to `{key}`")))
             return result
         # 6. unknown external call: the result may depend on receiver and arguments
+        if isinstance(func, ast.Attribute) and func.attr == "get" and len(node.args) >= 2                 and isinstance(node.args[0], ast.Name) and node.args[0].id[:1].isupper()                 and not node.args[0].id.isupper():
+            # ORM lookup `session.get(Model, pk)`: the row comes from the database, not from the primary key
+            return ts_union(result, ts_sanitize(everything, _OPAQUE_SET)) if everything else result
         if isinstance(func, ast.Attribute) and func.attr in {"get", "pop"} and node.args:
             # mapping lookup: the key *selects* a value, it does not flow into it
             data = recv
@@ -618,6 +626,8 @@ class FunctionAnalyzer:
                 k.arg == "type" and isinstance(k.value, ast.Name) and k.value.id in _NUMERIC_CASTS
                 for k in node.keywords):
             return ts_union(result, ts_sanitize(everything, frozenset({ALL})))
+        if isinstance(func, ast.Attribute) and func.attr in self.spec.query_builder_methods                 and self.q.type_of(func.value) == STATEMENT_TYPE:
+            return ts_union(result, ts_sanitize(everything, frozenset({"sql-injection"})))  # bound parameters
         if not self.spec.sinks.match(q) and self.is_propagator(q, func):
             return ts_union(result, everything)
         # I/O calls (sinks) and unmodelled library calls produce data *derived from* the input, not the input

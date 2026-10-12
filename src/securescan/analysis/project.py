@@ -16,6 +16,7 @@ from securescan.analysis.scope import (
 from securescan.rules.spec import TaintSpec
 
 UNKNOWN = "?"
+STATEMENT_TYPE = "sqlalchemy.Statement"  # result of select()/insert()/... and of builder calls chained on it
 _BINDING_NODES = frozenset({ast.Assign, ast.AnnAssign, ast.With, ast.AsyncWith})
 _DJANGO_REQUEST = "django.http.HttpRequest"
 _DRF_REQUEST = "rest_framework.request.Request"
@@ -369,6 +370,8 @@ class Qualifier:
                 return t
             if isinstance(node.func, ast.Attribute):
                 rt = self.type_of(node.func.value)
+                if rt == STATEMENT_TYPE and node.func.attr in self.spec.query_builder_methods:
+                    return STATEMENT_TYPE
                 if rt:
                     t = self.spec.types.get(f"{rt}.{node.func.attr}")
                     if t:

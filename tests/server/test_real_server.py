@@ -19,7 +19,10 @@ from tests.server.conftest import VULN_APP, make_zip
 
 
 @pytest.fixture()
-def live_server(settings):
+def live_server(settings, tmp_path):
+    # a file-backed database like a real deployment: the shared in-memory StaticPool connection used by the
+    # in-process tests would let one thread's rollback discard another thread's uncommitted write
+    settings.database_url = f"sqlite:///{(tmp_path / 'live.db').as_posix()}"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

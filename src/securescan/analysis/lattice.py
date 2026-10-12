@@ -18,7 +18,7 @@ from securescan.rules.spec import ALL
 PARAM = "$param"
 OPAQUE = "@opaque"  # provenance marker: value derived from an I/O or unmodelled library call
 # vulnerability classes about *reflecting the input itself*; data merely derived from I/O does not count
-OPAQUE_BLOCKS = frozenset({"xss"})
+OPAQUE_BLOCKS = frozenset({"xss", "path-traversal"})
 MAX_TRACE = 28
 MAX_FACTS = 48
 

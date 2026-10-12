@@ -33,6 +33,7 @@ _PROVIDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("JSON Web Token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
 ]
 _PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----")
+_KEY_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 _URL_CREDS = re.compile(r"\b[a-z][a-z0-9+.\-]*://([^\s:/@'\"]+):([^\s@/'\"]{3,})@[^\s/'\"]+", re.I)
 
 _SECRET_WORDS = {"password", "passwd", "pwd", "passphrase", "secret", "token", "apikey", "credential",
@@ -121,9 +122,13 @@ class SecretScanner:
         for i, line in enumerate(module.lines, start=1):
             if len(line) > 4000:
                 continue
-            if "BEGIN" in line and "PRIVATE KEY" in line and _PRIVATE_KEY.search(line):
-                self.finding("private-key", module, i, 0, "Private key material embedded in source", "",
-                             Confidence.HIGH)
+            m_key = _PRIVATE_KEY.search(line) if "BEGIN" in line and "PRIVATE KEY" in line else None
+            if m_key:
+                # a header alone (e.g. in code that *searches* for keys) is not a key: require base64 body text
+                tail = line[m_key.end():] + " ".join(module.lines[i:i + 3])
+                if _KEY_BODY.search(tail):
+                    self.finding("private-key", module, i, 0, "Private key material embedded in source", "",
+                                 Confidence.HIGH)
             for label, pat in _PROVIDER_PATTERNS:
                 m = pat.search(line)
                 if m:

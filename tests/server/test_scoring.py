@@ -27,7 +27,7 @@ def test_priority_penalises_test_code_and_speculative_findings_and_is_bounded():
     assert scoring.priority(finding(4, 3, tags=["test-code"]))[0] < base
     assert scoring.priority(finding(4, 3, tags=["audit"]))[0] < base
     assert scoring.priority(finding(4, 3, category="secret", tags=["source:http"]))[0] <= 100
-    score, factors = scoring.priority(finding(4, 3, tags=["source:http", "interprocedural"]))
+    _score, factors = scoring.priority(finding(4, 3, tags=["source:http", "interprocedural"]))
     assert "reachable from a remote entry point" in factors and "crosses function boundaries" in factors
 
 
