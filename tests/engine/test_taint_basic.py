@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from tests.engine.helpers import flask, rule_ids
 
 from securescan.model import Severity
+from tests.engine.helpers import flask, rule_ids
 
 
 def route(body: str) -> str:

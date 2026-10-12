@@ -232,9 +232,8 @@ class Scanner:
                 f.severity = overrides[f.rule_id]
             if f.severity < cfg.min_severity or f.confidence < cfg.min_confidence:
                 continue
-            if f.confidence < Confidence.MEDIUM and not cfg.audit and f.category != "secret":
-                if "audit" in f.tags:
-                    continue
+            if f.confidence < Confidence.MEDIUM and not cfg.audit and f.category != "secret" and "audit" in f.tags:
+                continue
             if is_test_path(f.location.file):
                 f.tags.append("test-code")
             if is_suppressed(f, suppressions.get(f.location.file, {})):

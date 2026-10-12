@@ -6,10 +6,10 @@ import secrets
 import warnings
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "production", "test"] = "development"
     database_url: str = "sqlite:///./data/securescan.db"
+    auto_create_schema: bool = True  # dev/test convenience; production runs `alembic upgrade head` instead
     data_dir: Path = Path("./data")
 
     # --- auth
@@ -29,7 +30,9 @@ class Settings(BaseSettings):
     login_rate_window_seconds: int = 60  # ... per window per client
 
     # --- HTTP
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+    # accepts a comma-separated string from the environment (NoDecode stops pydantic-settings expecting JSON)
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
     trusted_proxies: bool = False
 
     # --- scanning
@@ -54,6 +57,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = True
     metrics_enabled: bool = True
+    metrics_token: str = ""  # when set, /metrics requires `Authorization: Bearer <token>`
 
     @field_validator("cors_origins", mode="before")
     @classmethod

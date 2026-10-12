@@ -127,7 +127,7 @@ class TaintSpec:
         for s in raw.get("sinks", []) or []:
             if "vuln" not in s:
                 raise SpecError(f"sink entry missing 'vuln': {s}")
-            spec = SinkSpec(
+            sink_spec = SinkSpec(
                 vuln=s["vuln"],
                 args=tuple(int(a) for a in s.get("args", []) or []),
                 kwargs=tuple(s.get("kwargs", []) or []),
@@ -136,7 +136,7 @@ class TaintSpec:
                 confidence=s.get("confidence", "high"),
             )
             for n in s.get("names", []) or []:
-                self.sinks.add(n, spec)
+                self.sinks.add(n, sink_spec)
         for s in raw.get("sanitizers", []) or []:
             classes = frozenset(s.get("classes", []) or [])
             if not classes:

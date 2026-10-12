@@ -1,0 +1,46 @@
+# Production-like stack: SecureScan + PostgreSQL.
+#   cp .env.example .env   # then set SECURESCAN_SECRET_KEY and POSTGRES_PASSWORD
+#   docker compose up --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: securescan
+      POSTGRES_USER: securescan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securescan -d securescan"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${SECURESCAN_PORT:-8000}:8000"
+    environment:
+      SECURESCAN_SECRET_KEY: ${SECURESCAN_SECRET_KEY:?set SECURESCAN_SECRET_KEY in .env (>= 32 chars)}
+      SECURESCAN_DATABASE_URL: postgresql+psycopg://securescan:${POSTGRES_PASSWORD}@db:5432/securescan
+      SECURESCAN_REGISTRATION_OPEN: ${SECURESCAN_REGISTRATION_OPEN:-true}
+      SECURESCAN_COOKIE_SECURE: ${SECURESCAN_COOKIE_SECURE:-false} # set true when served over HTTPS
+      SECURESCAN_AI_PROVIDER: ${SECURESCAN_AI_PROVIDER:-offline} # offline | anthropic
+      SECURESCAN_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SECURESCAN_CORS_ORIGINS: ${SECURESCAN_CORS_ORIGINS:-http://localhost:8000}
+    volumes:
+      - appdata:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  pgdata:
+  appdata:

@@ -6,7 +6,6 @@ import pytest
 
 from tests.engine.helpers import findings, rule_ids, scan
 
-
 AUDIT_ONLY = {"SS026", "SS027"}  # hygiene rules that only run in --audit mode
 
 

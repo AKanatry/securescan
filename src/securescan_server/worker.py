@@ -92,7 +92,7 @@ class ScanExecutor:
         except ScanCancelled:
             self._finish(scan_id, "cancelled", None)
             metrics.SCANS_TOTAL.labels(status="cancelled").inc()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("scan %s failed", scan_id)
             self._finish(scan_id, "failed", str(exc)[:500])
             metrics.SCANS_TOTAL.labels(status="failed").inc()
@@ -114,7 +114,7 @@ class ScanExecutor:
         with tempfile.TemporaryDirectory(prefix="ss-run-") as tmp:
             cfg_path, out_path = Path(tmp) / "config.json", Path(tmp) / "out.json"
             cfg_path.write_text(json.dumps(config), "utf-8")
-            proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell, paths we created
+            proc = subprocess.Popen(
                 [sys.executable, "-m", "securescan_server.runner", str(root), str(out_path), str(cfg_path)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )

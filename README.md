@@ -1,0 +1,108 @@
+# SecureScan
+
+**Static security analysis for Python, with explainable data-flow findings.**
+
+SecureScan finds injection flaws, unsafe deserialization, weak cryptography, hard-coded secrets and
+misconfigurations in Python code, and shows *exactly how* untrusted data reaches the dangerous call: every
+finding carries the full path from source to sink, across functions and files.
+
+|  |  |
+|---|---|
+| **Engine** | Deterministic, dependency-light static analyzer (CFG construction, inter-procedural taint analysis with function summaries, guard/sanitizer modelling, pattern and secret detectors). Usable as a CLI or library. |
+| **Platform** | FastAPI backend (auth, projects, background scans, triage lifecycle, SARIF export, Prometheus metrics) and a React/TypeScript UI with a custom design system. |
+| **AI** | Explanations, attack scenarios and fix suggestions on top of the deterministic engine. Every suggested fix is **re-verified by re-running the engine** (the finding must disappear and no new one may appear). Works offline; optionally uses Claude. |
+| **Quality** | Labeled accuracy benchmark with precision/recall, Bandit baseline, real-world app evaluation, ~290 automated tests (unit, property, integration, real-server, e2e, WCAG audits). |
+
+![Dashboard](docs/screenshots/dark-dashboard.png)
+
+## Quick start
+
+### CLI
+
+```bash
+pip install -e .                      # engine only: depends on PyYAML
+securescan scan path/to/project       # human-readable report with data-flow traces
+securescan scan . -f sarif -o results.sarif --fail-on high
+securescan rules                      # list the rule catalogue
+securescan explain SS001
+```
+
+Exit status is `1` when a finding at or above `--fail-on` exists, so it drops straight into CI. Inline
+suppressions (`# securescan: ignore[SS002]`), baselines (`--write-baseline` / `--baseline`) and a
+`.securescan.yml` are supported - see [docs/usage.md](docs/usage.md).
+
+### Platform (Docker)
+
+```bash
+cp .env.example .env                  # set SECURESCAN_SECRET_KEY and POSTGRES_PASSWORD
+docker compose up --build             # http://localhost:8000  (first account becomes admin)
+```
+
+Optional Prometheus + Grafana: `docker compose -f docker-compose.yml -f docker/monitoring/compose.monitoring.yml up`.
+
+### Platform (development)
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e ".[server,dev]"
+cd web && npm ci && npm run build && cd ..          # or `npm run dev` for hot reload on :5173
+SECURESCAN_WEB_DIST=web/dist uvicorn securescan_server.main:app_factory --factory --reload
+python scripts/seed_demo.py                         # optional demo data
+```
+
+## What it detects
+
+| Class | Rules | Technique |
+|---|---|---|
+| SQL / command / code injection, path traversal, SSRF, XSS, SSTI, open redirect, unsafe deserialization, XXE, ReDoS | SS001-SS011 | inter-procedural taint analysis |
+| Weak hashes & ciphers, insecure randomness, TLS misuse, debug mode, unsafe YAML, JWT verification, archive extraction, file modes, cookies, CSRF | SS020-SS036 | AST pattern rules |
+| Hard-coded credentials, provider tokens, private keys | SS040-SS042 | name heuristics + token formats + entropy (values are masked in reports) |
+
+Frameworks understood out of the box: Flask, Django, DRF, FastAPI/Starlette, aiohttp, Tornado, plus
+OpenAPI/connexion specs (handlers are discovered from `operationId`). Extend the taint model with your own YAML:
+`securescan scan . --rules my_rules.yml`.
+
+## How it works (short version)
+
+```
+source files ──parse──▶ AST ──▶ per-function CFG ──▶ worklist taint analysis ──▶ function summaries
+                                  (guards on edges)    (facts: origin × sanitized-for)   (global fixpoint, SCCs)
+                                                                  │
+pattern + secret detectors ───────────────────────────────────────┴──▶ findings (+ traces) ──▶ SARIF / JSON / UI
+```
+
+Read [docs/architecture.md](docs/architecture.md) for the design and [docs/analysis.md](docs/analysis.md) for the
+algorithms, precision features, and known limitations.
+
+## Accuracy
+
+On the labeled corpus in [`benchmarks/corpus`](benchmarks/corpus) SecureScan scores
+precision / recall of **1.00 / 1.00** - but that corpus was used while developing the engine, so treat it as a
+regression suite. The honest numbers (held-out cases, real vulnerable applications, comparison with Bandit) are in
+[docs/evaluation.md](docs/evaluation.md).
+
+## Project layout
+
+```
+src/securescan/          the analysis engine (library + CLI)
+src/securescan_server/   FastAPI service (auth, scans, triage, AI, metrics)
+web/                     React + TypeScript single-page app, unit tests, Playwright e2e + axe audits
+tests/                   engine and server test suites
+benchmarks/              labeled corpus, benchmark runner, external-app evaluation
+migrations/              Alembic schema migrations
+docker/                  entrypoint, Prometheus/Grafana provisioning
+docs/                    architecture, analysis, API, security, operations, evaluation
+```
+
+## Development
+
+```bash
+pytest                                     # engine + server suites
+ruff check . && mypy                       # lint + types
+cd web && npm test && npm run lint && npm run typecheck
+cd web && npx playwright test             # e2e + accessibility (needs a built SPA)
+python benchmarks/run_benchmark.py --bandit --details
+```
+
+## License
+
+MIT

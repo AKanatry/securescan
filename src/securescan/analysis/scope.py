@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from typing import Any, cast
 
 from securescan.rules.spec import TaintSpec
 
@@ -14,15 +15,15 @@ _FUNC_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 _FIELD_CACHE: dict[type, tuple[str, ...]] = {}
 
 
-def scope_nodes(body: list[ast.stmt]) -> list[ast.AST]:
+def scope_nodes(body: list[ast.stmt]) -> list[Any]:
     """Every node of one lexical scope, computed with a single fast traversal.
 
     Nested function bodies and lambdas are *not* entered (they are separate scopes) but their
     decorators and default values, which execute in the enclosing scope, are. Class bodies are entered.
     """
-    out: list[ast.AST] = []
+    out: list[Any] = []
     append = out.append
-    stack: list[ast.AST] = list(body)
+    stack: list[Any] = list(body)
     pop, push = stack.pop, stack.append
     func_t, afunc_t, lambda_t, ast_t = ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.AST
     cache = _FIELD_CACHE
@@ -83,11 +84,11 @@ class FuncInfo:
     handler: HandlerInfo | None = None
     decorators: list[str] = field(default_factory=list)  # qualified decorator names
     is_module_body: bool = False
-    _nodes: list[ast.AST] | None = None
+    _nodes: list[Any] | None = None
     _locals: set[str] | None = None
 
     @property
-    def nodes(self) -> list[ast.AST]:
+    def nodes(self) -> list[Any]:
         """All nodes of this function's scope (computed once, shared by every analysis pass)."""
         if self._nodes is None:
             self._nodes = scope_nodes(self.body)
@@ -237,16 +238,14 @@ def _params(node: ast.FunctionDef | ast.AsyncFunctionDef, module: ModuleInfo) ->
     return out
 
 
-def _local_names(nodes: list[ast.AST], params: list[ParamInfo]) -> set[str]:
+def _local_names(nodes: list[Any], params: list[ParamInfo]) -> set[str]:
     names = {p.name for p in params}
     for n in nodes:
         t = type(n)
         if t is ast.Name:
             if not isinstance(n.ctx, ast.Load):
                 names.add(n.id)
-        elif t is ast.FunctionDef or t is ast.AsyncFunctionDef or t is ast.ClassDef:
-            names.add(n.name)
-        elif t is ast.ExceptHandler and n.name:
+        elif t is ast.FunctionDef or t is ast.AsyncFunctionDef or t is ast.ClassDef or (t is ast.ExceptHandler and n.name):
             names.add(n.name)
         # imports (even function-local ones) are resolved through the module-wide import table
     return names
@@ -324,7 +323,7 @@ def _detect_function_handler(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | Non
     return None
 
 
-def _child_stmt_lists(stmt: ast.stmt):
+def _child_stmt_lists(stmt: Any):
     """Statement lists nested directly in a compound statement (never descends into expressions)."""
     t = type(stmt)
     if t in {ast.If, ast.For, ast.AsyncFor, ast.While}:
@@ -357,9 +356,9 @@ class _Collector:
         for stmt in body:
             t = type(stmt)
             if t is ast.ClassDef:
-                self.visit_class(stmt, func, cls)
+                self.visit_class(cast("ast.ClassDef", stmt), func, cls)
             elif t is ast.FunctionDef or t is ast.AsyncFunctionDef:
-                self.visit_func(stmt, func, cls)
+                self.visit_func(cast("ast.FunctionDef", stmt), func, cls)
             else:
                 for sub in _child_stmt_lists(stmt):
                     self.walk(sub, func, cls)

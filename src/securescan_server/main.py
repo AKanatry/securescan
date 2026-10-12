@@ -54,11 +54,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.sources_dir.mkdir(parents=True, exist_ok=True)
-        db.create_all()
+        if settings.auto_create_schema:
+            db.create_all()
         executor.recover()
         try:
             purge_old_sources(settings, db)
-        except Exception:  # noqa: BLE001 - housekeeping must never block startup
+        except Exception:
             log.exception("source purge failed")
         log.info("securescan api started (env=%s, ai=%s)", settings.environment, ctx.explainer.name)
         yield

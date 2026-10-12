@@ -233,10 +233,11 @@ class PatternDetector:
 
         # bind to all interfaces
         if tail in _BIND_FUNCS:
-            for a in [*call.args, *(kws.get("host"), kws.get("address"), kws.get("bind"))]:
-                if a is None:
+            candidates: list[ast.expr | None] = [*call.args, kws.get("host"), kws.get("address"), kws.get("bind")]
+            for arg_node in candidates:
+                if arg_node is None:
                     continue
-                for c in ast.walk(a):
+                for c in ast.walk(arg_node):
                     if isinstance(c, ast.Constant) and c.value in {"0.0.0.0", "::"}:
                         self.finding("bind-all-interfaces", call, "Service binds to all network interfaces",
                                      confidence=Confidence.MEDIUM)
@@ -274,9 +275,7 @@ class PatternDetector:
         if isinstance(node, ast.Name) and self.fn is not None:
             values: list[ast.expr] = []
             for n in self.fn.nodes:
-                if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets):
-                    values.append(n.value)
-                elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == node.id:
+                if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets)) or (isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == node.id):
                     values.append(n.value)
             if len(values) == 1:
                 return values[0]
@@ -371,8 +370,7 @@ class PatternDetector:
             for call in ast.walk(value):
                 if isinstance(call, ast.Call) and self._is_random_call(call):
                     self.finding("insecure-random", call,
-                                 f"`random.{call.func.attr}` used to generate `{name}`"  # type: ignore[union-attr]
-                                 )
+                                 f"`random.{getattr(call.func, 'attr', '')}` used to generate `{name}`")
                     break
 
     def _is_random_call(self, call: ast.Call) -> bool:
@@ -407,7 +405,7 @@ class PatternDetector:
                 for call in ast.walk(n.value):
                     if isinstance(call, ast.Call) and self._is_random_call(call):
                         self.finding("insecure-random", call,
-                                     f"`random.{call.func.attr}` used inside `{fn.name}()`",  # type: ignore[union-attr]
+                                     f"`random.{getattr(call.func, 'attr', '')}` used inside `{fn.name}()`",
                                      confidence=Confidence.MEDIUM)
                         return
 
@@ -418,9 +416,8 @@ def _provably_safe(d: ast.expr) -> bool:
         return not isinstance(d.value, str) or bool(re.fullmatch(r"[A-Za-z0-9_.,\s*()=<>?-]*", d.value))
     if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id in {"int", "float", "len", "bool"}:
         return True
-    if isinstance(d, ast.Name) and d.id.isupper():
-        return True  # SCREAMING_CASE constants (table names etc.) are programmer-controlled
-    return False
+    # SCREAMING_CASE constants (table names etc.) are programmer-controlled
+    return isinstance(d, ast.Name) and d.id.isupper()
 
 
 def _short(q: str) -> str:

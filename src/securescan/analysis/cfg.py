@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 
 class Bind:
@@ -128,7 +129,7 @@ class _Builder:
             for h in hs:
                 self.link(cur, h, "exc")
 
-    def stmt(self, s: ast.stmt, cur: Block) -> Block | None:  # noqa: C901 - dispatch table
+    def stmt(self, s: ast.stmt, cur: Block) -> Block | None:
         if isinstance(s, ast.If):
             return self.if_(s, cur)
         if isinstance(s, ast.While):
@@ -252,10 +253,10 @@ class _Builder:
             ends.append(self.stmts(s.orelse, body_end))
         else:
             ends.append(body_end)
-        for h, hb in zip(s.handlers, handler_entries, strict=True):
-            if h.name:
-                hb.stmts.append(Bind("except", [ast.Name(id=h.name, ctx=ast.Store())], None, h))
-            ends.append(self.stmts(h.body, hb))
+        for handler, hb in zip(s.handlers, handler_entries, strict=True):
+            if handler.name:
+                hb.stmts.append(Bind("except", [ast.Name(id=handler.name, ctx=ast.Store())], None, handler))
+            ends.append(self.stmts(handler.body, hb))
 
         live = [e for e in ends if e is not None]
         if fin is not None:
@@ -276,12 +277,12 @@ class _Builder:
         for case in s.cases:  # type: ignore[attr-defined]
             cb = self.new()
             self.link(cur, cb)
-            names = [n for n in ast.walk(case.pattern) if isinstance(n, ast.MatchAs | ast.MatchStar)
+            names: list[Any] = [n for n in ast.walk(case.pattern) if isinstance(n, ast.MatchAs | ast.MatchStar)
                      and getattr(n, "name", None)]
             names += [n for n in ast.walk(case.pattern) if isinstance(n, ast.MatchMapping) and n.rest]
             targets: list[ast.expr] = []
             for n in names:
-                nm = n.name if hasattr(n, "name") and n.name else n.rest  # type: ignore[union-attr]
+                nm = n.name if hasattr(n, "name") and n.name else n.rest
                 targets.append(ast.Name(id=nm, ctx=ast.Store()))
             if targets:
                 cb.stmts.append(Bind("pattern", targets, s.subject, case))  # type: ignore[attr-defined]

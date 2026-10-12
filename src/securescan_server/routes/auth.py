@@ -11,7 +11,13 @@ from securescan_server.db import utcnow
 from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
 from securescan_server.models import RefreshToken, User
 from securescan_server.schemas import LoginIn, RegisterIn, TokenOut, UserOut
-from securescan_server.security import DUMMY_HASH, TokenError, hash_password, password_problems, verify_password
+from securescan_server.security import (
+    DUMMY_HASH,
+    TokenError,
+    hash_password,
+    password_problems,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 COOKIE = "ss_refresh"

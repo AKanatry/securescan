@@ -19,7 +19,13 @@ from securescan.report.sarif import to_sarif
 from securescan_server import scoring
 from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
 from securescan_server.models import FindingRecord, Project, Scan, User
-from securescan_server.queries import SEV_LABELS, active_counts, finding_data, record_to_finding, weighted_risk
+from securescan_server.queries import (
+    SEV_LABELS,
+    active_counts,
+    finding_data,
+    record_to_finding,
+    weighted_risk,
+)
 from securescan_server.schemas import FindingListItem, Page, ScanDetail
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])

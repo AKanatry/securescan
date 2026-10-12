@@ -10,6 +10,8 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
+from itertools import pairwise
+from typing import cast
 
 from securescan.analysis.scope import ModuleInfo
 from securescan.model import Confidence, Finding, Location, Severity
@@ -72,12 +74,12 @@ def is_secret_name(name: str) -> bool:
         return False
     if any(w in _SECRET_WORDS for w in words):
         return True
-    return any(pair in _PAIRS for pair in zip(words, words[1:], strict=False))
+    return any(pair in _PAIRS for pair in pairwise(words))
 
 
 def _looks_secret_value(v: str) -> tuple[bool, Confidence]:
     s = v.strip()
-    if len(s) < 4 or _PLACEHOLDER.match(s) or " " in s and len(s.split()) > 3:
+    if len(s) < 4 or _PLACEHOLDER.match(s) or (" " in s and len(s.split()) > 3):
         return False, Confidence.LOW
     if s.startswith(("http://", "https://", "/")) and "@" not in s:
         return False, Confidence.LOW
@@ -136,7 +138,7 @@ class SecretScanner:
     # -- AST: assignments, keyword arguments, dict literals, comparisons -------------------------
     def _scan_ast(self, module: ModuleInfo) -> None:
         for fn in module.all_funcs:
-            for node in fn.nodes:
+            for node in fn.nodes:  # list[Any]: dispatched on exact node type below
                 t = type(node)
                 if t is ast.Assign:
                     for tgt in node.targets:
@@ -177,7 +179,7 @@ class SecretScanner:
         ok, conf = _looks_secret_value(value.value)
         if not ok:
             return
-        line = getattr(at, "lineno", None) or getattr(value, "lineno", 1)
+        line = cast("int", getattr(at, "lineno", 0) or getattr(value, "lineno", 1))
         self.finding("hardcoded-secret", module, line, getattr(value, "col_offset", 0),
                      f"Hard-coded value assigned to `{name}`", value.value, conf)
 

@@ -209,3 +209,34 @@ class TestOperations:
         assert h != hash_password("s3cret-passphrase")  # salted
         assert not verify_password("x", "garbage") and not verify_password("x", "scrypt$1$2")
         assert password_problems("short") and not password_problems("a long enough passphrase")
+
+
+class TestSettings:
+    def test_cors_origins_parse_from_comma_separated_env(self, monkeypatch):
+        from securescan_server.config import Settings
+
+        monkeypatch.setenv("SECURESCAN_CORS_ORIGINS", "https://a.example, https://b.example")
+        assert Settings().cors_origins == ["https://a.example", "https://b.example"]
+        monkeypatch.setenv("SECURESCAN_CORS_ORIGINS", "http://localhost:8000")
+        assert Settings().cors_origins == ["http://localhost:8000"]
+
+    def test_production_requires_a_strong_secret(self, monkeypatch, tmp_path):
+        from securescan_server.config import Settings
+
+        with pytest.raises(RuntimeError):
+            Settings(environment="production", secret_key="", data_dir=tmp_path).ensure_secret()
+        with pytest.raises(RuntimeError):
+            Settings(environment="production", secret_key="short", data_dir=tmp_path).ensure_secret()
+        assert Settings(environment="production", secret_key="x" * 40, data_dir=tmp_path).ensure_secret()
+
+
+def test_metrics_endpoint_can_be_protected_with_a_token(settings):
+    from fastapi.testclient import TestClient
+
+    from securescan_server.main import create_app
+
+    settings.metrics_token = "s3cret-scrape-token"
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/metrics").status_code == 401
+        assert c.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/metrics", headers={"Authorization": "Bearer s3cret-scrape-token"}).status_code == 200

@@ -8,6 +8,8 @@ from typing import Any
 SEVERITY_WEIGHT = {4: 100.0, 3: 70.0, 2: 40.0, 1: 15.0, 0: 5.0}
 CONFIDENCE_FACTOR = {3: 1.0, 2: 0.75, 1: 0.45}
 RISK_WEIGHT = {4: 10.0, 3: 5.0, 2: 2.0, 1: 0.5, 0: 0.1}
+# Low-severity noise must not be able to out-weigh real problems: counts above the cap stop adding risk.
+RISK_COUNT_CAP = {1: 60.0, 0: 20.0}
 
 
 def priority(finding: dict[str, Any]) -> tuple[float, list[str]]:
@@ -38,7 +40,7 @@ def priority(finding: dict[str, Any]) -> tuple[float, list[str]]:
 
 def risk_score(counts_by_severity: dict[int, float]) -> float:
     """Saturating 0-100 score from confidence-weighted finding counts (0 = clean)."""
-    raw = sum(RISK_WEIGHT[s] * n for s, n in counts_by_severity.items())
+    raw = sum(RISK_WEIGHT[s] * min(n, RISK_COUNT_CAP.get(s, float("inf"))) for s, n in counts_by_severity.items())
     return round(100.0 * (1.0 - math.exp(-raw / 40.0)), 1)
 
 

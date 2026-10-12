@@ -16,7 +16,9 @@ import ast
 import heapq
 import re
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
 from securescan.analysis.guards import GuardContext, guard_effects
@@ -153,7 +155,7 @@ class FunctionAnalyzer:
         self.param_sinks: dict[tuple, ParamSink] = {}
         self.field_writes: dict[tuple[str, str], TaintSet] = {}
         self._edge_cache: dict[int, list] = {}
-        self._dispatch = {
+        self._dispatch: dict[type, Callable[[Any, State], TaintSet]] = {
             ast.Name: self.ev_name, ast.Attribute: self.ev_attribute, ast.Subscript: self.ev_subscript,
             ast.Call: self.ev_call, ast.BinOp: self.ev_binop, ast.BoolOp: self.ev_boolop,
             ast.UnaryOp: self.ev_unary, ast.IfExp: self.ev_ifexp, ast.Compare: self.ev_compare,
@@ -263,9 +265,7 @@ class FunctionAnalyzer:
             return None
         sanitized: frozenset[str] = frozenset()
         conv = h.path_params.get(p.name)
-        if conv in {"int", "float", "uuid", "bool"}:
-            sanitized = frozenset({ALL})
-        elif ann is not None and ann.split(".")[-1] in hs.safe_annotations:
+        if conv in {"int", "float", "uuid", "bool"} or (ann is not None and ann.split(".")[-1] in hs.safe_annotations):
             sanitized = frozenset({ALL})
         node = self.fn.node
         loc = Location(self.m.path, node.lineno, node.col_offset) if node is not None else Location(self.m.path, 1)
@@ -532,7 +532,7 @@ class FunctionAnalyzer:
         return self.ev(node.elt, inner)
 
     # ------------------------------------------------------------------ calls
-    def ev_call(self, node: ast.Call, st: State) -> TaintSet:  # noqa: C901 - the central transfer function
+    def ev_call(self, node: ast.Call, st: State) -> TaintSet:
         func = node.func
         q = self.q.qualify(func)
         recv = EMPTY
@@ -661,9 +661,9 @@ class FunctionAnalyzer:
             if vararg is not None:
                 put(vararg, star)
         for name, ts in kw_ts.items():
-            p = by_name.get(name)
-            if p is not None:
-                put(p, ts)
+            target = by_name.get(name)
+            if target is not None:
+                put(target, ts)
             elif kwarg is not None:
                 put(kwarg, ts)
         if star_kw:
@@ -775,8 +775,8 @@ class FunctionAnalyzer:
             value = value.elts[0]
         if isinstance(value, ast.Dict | ast.List | ast.Constant):
             return
-        htmlish = any(isinstance(n, ast.Constant) and isinstance(n.value, str) and "<" in n.value
-                      for n in ast.walk(value))
+        htmlish = value is not None and any(
+            isinstance(n, ast.Constant) and isinstance(n.value, str) and "<" in n.value for n in ast.walk(value))
         step = self.step("sink", s, "Returned in an HTML response without escaping")
         for fact in ts.values():
             if fact.is_sanitized_for("xss"):

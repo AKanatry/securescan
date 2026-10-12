@@ -51,7 +51,7 @@ def main(argv: list[str]) -> int:
     except MemoryError:
         out.write_text(json.dumps({"error": "scan exceeded the memory limit"}), "utf-8")
         return 3
-    except Exception as exc:  # noqa: BLE001 - reported back to the server, never raised through the pipe
+    except Exception as exc:
         out.write_text(json.dumps({"error": f"{type(exc).__name__}: {exc}"}), "utf-8")
         return 3
     out.write_text(json.dumps(payload), "utf-8")

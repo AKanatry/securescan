@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -124,9 +125,12 @@ def readyz(db: Session = Depends(get_session, scope="function")) -> dict:
 
 
 @router.get("/metrics", include_in_schema=False)
-def metrics_endpoint(ctx: AppContext = Depends(get_ctx)) -> Response:
+def metrics_endpoint(request: Request, ctx: AppContext = Depends(get_ctx)) -> Response:
     if not ctx.settings.metrics_enabled:
         raise HTTPException(404)
+    token = ctx.settings.metrics_token
+    if token and not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {token}"):
+        raise HTTPException(401, "metrics require a bearer token")
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
