@@ -46,6 +46,18 @@
 .stat { display: grid; gap: 2px; }
 .stat-label { font-size: 12px; color: var(--text-3); }
 .stat-value { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.surface { margin-bottom: 16px; padding: 10px 14px; font-size: 13px; }
+.surface summary { cursor: pointer; display: flex; gap: 12px; align-items: baseline; }
+.surface-list, .surface-findings { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.surface-entry { border-top: 1px solid var(--border); padding-top: 8px; }
+.surface-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.surface-route { word-break: break-all; }
+.surface-auth { display: inline-flex; gap: 4px; align-items: center; }
+.surface-auth svg { width: 14px; height: 14px; }
+.surface-loc { margin-left: auto; }
+.surface-findings { margin: 6px 0 0 8px; gap: 4px; }
+.surface-findings li { display: flex; gap: 8px; align-items: center; }
+.surface-finding { color: var(--text-1); text-decoration: underline; text-underline-offset: 2px; }
 .diagnostics { margin-bottom: 16px; font-size: 13px; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 14px; }
 .diagnostics summary { cursor: pointer; font-weight: 550; }
 .diagnostics ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 4px; max-height: 180px; overflow: auto; }

@@ -6,6 +6,7 @@ import { api, ApiError } from "@/api/client";
 import { SEVERITIES, type Finding, type ScanDetail, type Severity, type TriageStatus } from "@/api/types";
 import { SeverityBar } from "@/components/charts/SeverityBar";
 import { FindingDetailPanel } from "@/components/findings/FindingDetailPanel";
+import { AttackSurface } from "@/components/surface/AttackSurface";
 import { ConfidenceDots, EmptyState, Grade, PageHeader, SeverityBadge, Skeleton, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { useToast } from "@/context/toast";
 import { basename, dirname, duration, plural, relativeTime } from "@/lib/format";
@@ -166,6 +167,7 @@ export function ScanPage() {
               </ul>
             </details>
           )}
+          <AttackSurface scanId={scan.id} />
           <Explorer scan={scan} aiEnabled={projectQ.data?.ai_enabled ?? false} />
         </>
       )}

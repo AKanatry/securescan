@@ -113,6 +113,34 @@ test("keyboard navigation in the findings list", async ({ page }) => {
   await expect(page.locator(".finding-row[aria-selected=true]")).toHaveCount(0);
 });
 
+test("attack surface lists each route with the findings reachable from it", async ({ page }) => {
+  await login(page);
+  await page.goto("/projects");
+  await page.locator("h2", { hasText: "e2e-project" }).click();
+  await page.getByRole("link", { name: /Latest findings/ }).click();
+
+  const surface = page.getByTestId("attack-surface");
+  await expect(surface.getByText(/2 entry points/)).toBeVisible();
+  await surface.getByText("Attack surface").click(); // expand the <details>
+
+  const entries = surface.getByRole("list", { name: "Entry points" }).locator("> li");
+  await expect(entries).toHaveCount(2);
+  const user = entries.filter({ hasText: "/user" });
+  await expect(user).toContainText("GET");
+  await expect(user).toContainText("Public");
+  await expect(user.getByRole("link", { name: "SQL injection" })).toBeVisible();
+  const ping = entries.filter({ hasText: "/ping" });
+  await expect(ping.getByRole("link", { name: "OS command injection" })).toBeVisible();
+  // the false-positive weak hash from the workflow test is not reachable from any route
+  await expect(surface.getByRole("link", { name: "Weak hash" })).toHaveCount(0);
+
+  // following a finding opens it in the explorer, with its data-flow path
+  await user.getByRole("link", { name: "SQL injection" }).click();
+  await expect(page).toHaveURL(/[?&]f=/);
+  await expect(page.locator(".finding-row[aria-selected=true]")).toContainText("SQL injection");
+  await expect(page.getByRole("list", { name: "Data-flow path" })).toBeVisible();
+});
+
 test("playground scans a snippet live", async ({ page }) => {
   await login(page);
   await page.goto("/playground");
@@ -158,6 +186,9 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await page.locator(".finding-row").first().click();
       await expect(page.locator(".detail")).toBeVisible();
       await check("scan");
+      await page.getByTestId("attack-surface").getByText("Attack surface").click();
+      await expect(page.getByRole("list", { name: "Entry points" })).toBeVisible();
+      await check("scan/attack surface");
       for (const tab of ["Code", "AI assistant", "Triage", "Data flow"]) {
         await page.getByRole("tab", { name: new RegExp(tab) }).click();
         await check(`finding/${tab}`);
