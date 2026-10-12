@@ -1,0 +1,225 @@
+"""Request / response models."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+T = TypeVar("T")
+_EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
+
+TriageStatus = Literal["open", "confirmed", "false_positive", "accepted_risk", "fixed"]
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+# ---------------------------------------------------------------- auth
+class RegisterIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+    display_name: str = Field(default="", max_length=120)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not _EMAIL.match(v):
+            raise ValueError("invalid e-mail address")
+        return v
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+
+
+class UserOut(ORM):
+    id: str
+    email: str
+    display_name: str
+    role: str
+    created_at: datetime
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+# ---------------------------------------------------------------- projects
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    ai_enabled: bool = False
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be blank")
+        return v
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    ai_enabled: bool | None = None
+    settings: dict[str, Any] | None = None
+
+
+class ScanSummary(ORM):
+    id: str
+    status: str
+    label: str
+    source_type: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    counts: dict[str, int]
+    total_findings: int
+    new_count: int
+    fixed_count: int
+    risk_score: float
+    error: str | None = None
+
+
+class ProjectOut(ORM):
+    id: str
+    name: str
+    description: str
+    ai_enabled: bool
+    settings: dict[str, Any]
+    created_at: datetime
+    latest_scan: ScanSummary | None = None
+    grade: str | None = None
+    active_counts: dict[str, int] = Field(default_factory=dict)
+    scan_count: int = 0
+
+
+# ---------------------------------------------------------------- scans & findings
+class ScanDetail(ScanSummary):
+    project_id: str
+    stats: dict[str, Any]
+    diagnostics: list[dict[str, Any]]
+    suppressed: int
+    config: dict[str, Any]
+    active_counts: dict[str, int] = Field(default_factory=dict)
+    grade: str | None = None
+
+
+class SnippetIn(BaseModel):
+    source: str = Field(min_length=1, max_length=400_000)
+    filename: str = Field(default="snippet.py", max_length=200)
+    audit: bool = False
+
+    @field_validator("filename")
+    @classmethod
+    def _fn(cls, v: str) -> str:
+        v = v.replace("\\", "/").strip("/")
+        if ".." in v.split("/") or not v.endswith(".py"):
+            raise ValueError("filename must be a relative .py path")
+        return v
+
+
+class FindingListItem(ORM):
+    id: str
+    scan_id: str
+    fingerprint: str
+    rule_id: str
+    rule_name: str
+    title: str
+    category: str
+    cwe: int | None
+    severity: str
+    confidence: str
+    priority: float
+    message: str
+    file: str
+    line: int
+    snippet: str
+    status: str
+    is_new: bool
+    tags: list[str]
+    has_ai: bool = False
+
+
+class TriageIn(BaseModel):
+    status: TriageStatus
+    note: str = Field(default="", max_length=2000)
+
+
+class TriageEventOut(ORM):
+    id: str
+    from_status: str
+    to_status: str
+    note: str
+    user_id: str | None
+    created_at: datetime
+
+
+class FindingDetail(FindingListItem):
+    owasp: str
+    remediation: str
+    end_line: int
+    col: int
+    traces: list[dict[str, Any]]
+    priority_factors: list[str]
+    note: str = ""
+    first_seen_at: datetime | None = None
+    history: list[TriageEventOut] = Field(default_factory=list)
+    ai: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------- AI
+class AIFixVerification(BaseModel):
+    verified: bool
+    finding_resolved: bool
+    new_findings: int
+    detail: str
+
+
+class ExplainRequest(BaseModel):
+    regenerate: bool = False
+
+
+# ---------------------------------------------------------------- dashboard & rules
+class RuleOut(BaseModel):
+    id: str
+    name: str
+    title: str
+    category: str
+    cwe: int | None
+    owasp: str
+    severity: str
+    description: str
+    remediation: str
+
+
+class DashboardOut(BaseModel):
+    projects: int
+    scans: int
+    active_counts: dict[str, int]
+    total_active: int
+    risk_score: float
+    grade: str
+    trend: list[dict[str, Any]]
+    top_rules: list[dict[str, Any]]
+    top_files: list[dict[str, Any]]
+    recent_scans: list[dict[str, Any]]
+    mean_days_to_fix: float | None

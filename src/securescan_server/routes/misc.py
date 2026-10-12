@@ -1,0 +1,133 @@
+"""Rules catalogue, dashboard, playground and health endpoints."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from securescan import Config, Scanner
+from securescan.rules.catalog import RULES_BY_NAME, all_rules, get_rule
+from securescan_server import scoring
+from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
+from securescan_server.models import FindingRecord, FindingState, Project, Scan, User
+from securescan_server.queries import SEV_LABELS, active_counts, latest_scans, weighted_risk
+from securescan_server.schemas import DashboardOut, RuleOut, SnippetIn
+from securescan_server.service import ACTIVE_STATUSES
+
+router = APIRouter(tags=["misc"])
+
+
+def _rule_out(r) -> RuleOut:
+    return RuleOut(id=r.id, name=r.name, title=r.title, category=r.category, cwe=r.cwe, owasp=r.owasp,
+                   severity=r.severity, description=r.description, remediation=r.remediation)
+
+
+@router.get("/api/rules", response_model=list[RuleOut])
+def list_rules(_: User = Depends(current_user)) -> list[RuleOut]:
+    return [_rule_out(r) for r in all_rules()]
+
+
+@router.get("/api/rules/{key}", response_model=RuleOut)
+def rule_detail(key: str, _: User = Depends(current_user)) -> RuleOut:
+    try:
+        return _rule_out(get_rule(key))
+    except KeyError:
+        raise HTTPException(404, "unknown rule") from None
+
+
+@router.post("/api/playground/scan")
+def playground(body: SnippetIn, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx)) -> dict:
+    """Scan a pasted snippet without persisting anything."""
+    ok, retry = ctx.limiter.check(f"playground:{user.id}", 30, 60)
+    if not ok:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "slow down", headers={"Retry-After": str(retry)})
+    result = Scanner(Config(audit=body.audit)).scan_source(body.source, body.filename)
+    payload = result.to_dict()
+    payload["counts"] = result.counts_by_severity()
+    return payload
+
+
+@router.get("/api/dashboard", response_model=DashboardOut)
+def dashboard(user: User = Depends(current_user), db: Session = Depends(get_session)) -> DashboardOut:
+    stmt = select(Project)
+    if user.role != "admin":
+        stmt = stmt.where(Project.owner_id == user.id)
+    projects = list(db.scalars(stmt))
+    pids = [p.id for p in projects]
+    names = {p.id: p.name for p in projects}
+    latest = latest_scans(db, pids)
+    latest_ids = [s.id for s in latest.values()]
+    counts_per_scan = active_counts(db, latest_ids)
+    totals = {label: 0 for label in SEV_LABELS.values()}
+    for c in counts_per_scan.values():
+        for k, v in c.items():
+            totals[k] += v
+
+    top_rules: list[dict] = []
+    top_files: list[dict] = []
+    if latest_ids:
+        for rid, title, n in db.execute(
+                select(FindingRecord.rule_id, func.max(FindingRecord.title), func.count())
+                .where(FindingRecord.scan_id.in_(latest_ids), FindingRecord.status.in_(ACTIVE_STATUSES))
+                .group_by(FindingRecord.rule_id).order_by(func.count().desc()).limit(8)):
+            top_rules.append({"rule_id": rid, "title": title, "count": n})
+        for scan_id, file, n, sev in db.execute(
+                select(FindingRecord.scan_id, FindingRecord.file, func.count(), func.max(FindingRecord.severity))
+                .where(FindingRecord.scan_id.in_(latest_ids), FindingRecord.status.in_(ACTIVE_STATUSES))
+                .group_by(FindingRecord.scan_id, FindingRecord.file)
+                .order_by(func.max(FindingRecord.severity).desc(), func.count().desc()).limit(8)):
+            pid = next((p for p, s in latest.items() if s.id == scan_id), None)
+            top_files.append({"file": file, "count": n, "max_severity": SEV_LABELS[sev], "scan_id": scan_id,
+                              "project": names.get(pid, "")})
+
+    scans_stmt = (select(Scan).where(Scan.project_id.in_(pids), Scan.status == "completed",
+                                     Scan.source_type == "upload").order_by(Scan.created_at.desc()).limit(40)
+                  if pids else None)
+    recent = list(db.scalars(scans_stmt)) if scans_stmt is not None else []
+    trend = [{"scan_id": s.id, "project_id": s.project_id, "project": names.get(s.project_id, ""),
+              "created_at": s.created_at.isoformat(), "counts": s.counts, "total": s.total_findings,
+              "risk_score": s.risk_score} for s in reversed(recent)]
+    recent_out = [{"id": s.id, "project_id": s.project_id, "project": names.get(s.project_id, ""), "label": s.label,
+                   "status": s.status, "created_at": s.created_at.isoformat(), "total": s.total_findings,
+                   "new": s.new_count, "fixed": s.fixed_count} for s in recent[:8]]
+
+    scan_count = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id.in_(pids))) if pids else 0
+    mttf = None
+    if pids:
+        pairs = db.execute(select(FindingState.first_seen_at, FindingState.fixed_at)
+                           .where(FindingState.project_id.in_(pids), FindingState.status == "fixed",
+                                  FindingState.fixed_at.is_not(None))).all()
+        if pairs:
+            days = [max((b - a) / timedelta(days=1), 0.0) for a, b in pairs]
+            mttf = round(sum(days) / len(days), 2)
+    risk = weighted_risk(db, latest_ids)
+    return DashboardOut(
+        projects=len(projects), scans=scan_count or 0, active_counts=totals, total_active=sum(totals.values()),
+        risk_score=risk, grade=scoring.grade(risk) if latest_ids else "-", trend=trend, top_rules=top_rules,
+        top_files=top_files, recent_scans=recent_out, mean_days_to_fix=mttf)
+
+
+# ---------------------------------------------------------------------------------- health
+@router.get("/healthz", include_in_schema=False)
+def healthz() -> dict:
+    return {"status": "ok"}
+
+
+@router.get("/readyz", include_in_schema=False)
+def readyz(db: Session = Depends(get_session)) -> dict:
+    db.execute(text("SELECT 1"))
+    return {"status": "ready"}
+
+
+@router.get("/metrics", include_in_schema=False)
+def metrics_endpoint(ctx: AppContext = Depends(get_ctx)) -> Response:
+    if not ctx.settings.metrics_enabled:
+        raise HTTPException(404)
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+__all__ = ["RULES_BY_NAME", "client_key", "router"]

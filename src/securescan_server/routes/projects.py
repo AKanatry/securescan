@@ -1,0 +1,173 @@
+"""Projects and scan submission."""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from securescan.config import Config, ConfigError
+from securescan_server import scoring
+from securescan_server.archive import ArchiveError, extract_zip
+from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
+from securescan_server.models import FindingState, Project, Scan, User
+from securescan_server.queries import active_counts, latest_scans, weighted_risk
+from securescan_server.runner import SAFE_CONFIG_KEYS, sanitize_config
+from securescan_server.schemas import Page, ProjectIn, ProjectOut, ProjectPatch, ScanDetail, ScanSummary
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+
+def validate_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    unknown = set(settings) - SAFE_CONFIG_KEYS
+    if unknown:
+        raise HTTPException(422, f"unsupported scan setting(s): {', '.join(sorted(unknown))}")
+    try:
+        Config.from_dict(settings)
+    except (ConfigError, ValueError, TypeError) as exc:
+        raise HTTPException(422, f"invalid scan settings: {exc}") from exc
+    return sanitize_config(settings)
+
+
+def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dict[str, int] | None = None) -> ProjectOut:
+    out = ProjectOut.model_validate(p)
+    if latest is not None:
+        out.latest_scan = ScanSummary.model_validate(latest)
+        out.active_counts = counts if counts is not None else active_counts(db, [latest.id])[latest.id]
+        out.grade = scoring.grade(weighted_risk(db, [latest.id]))
+    out.scan_count = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0
+    return out
+
+
+@router.get("", response_model=list[ProjectOut])
+def list_projects(user: User = Depends(current_user), db: Session = Depends(get_session)) -> list[ProjectOut]:
+    stmt = select(Project).order_by(Project.created_at.desc())
+    if user.role != "admin":
+        stmt = stmt.where(Project.owner_id == user.id)
+    projects = list(db.scalars(stmt))
+    latest = latest_scans(db, [p.id for p in projects])
+    counts = active_counts(db, [s.id for s in latest.values()])
+    return [project_out(db, p, latest.get(p.id), counts.get(latest[p.id].id) if p.id in latest else None)
+            for p in projects]
+
+
+@router.post("", response_model=ProjectOut, status_code=201)
+def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_session)) -> ProjectOut:
+    p = Project(owner_id=user.id, name=body.name, description=body.description, ai_enabled=body.ai_enabled,
+                settings=validate_settings(body.settings))
+    db.add(p)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "you already have a project with this name") from None
+    return project_out(db, p)
+
+
+@router.get("/{project_id}", response_model=ProjectOut)
+def get_project(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> ProjectOut:
+    p = owned_project(project_id, user, db)
+    latest = latest_scans(db, [p.id]).get(p.id)
+    return project_out(db, p, latest)
+
+
+@router.patch("/{project_id}", response_model=ProjectOut)
+def update_project(project_id: str, body: ProjectPatch, user: User = Depends(current_user),
+                   db: Session = Depends(get_session)) -> ProjectOut:
+    p = owned_project(project_id, user, db)
+    if body.name is not None:
+        p.name = body.name.strip()
+    if body.description is not None:
+        p.description = body.description
+    if body.ai_enabled is not None:
+        p.ai_enabled = body.ai_enabled
+    if body.settings is not None:
+        p.settings = validate_settings(body.settings)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "you already have a project with this name") from None
+    return project_out(db, p, latest_scans(db, [p.id]).get(p.id))
+
+
+@router.delete("/{project_id}", status_code=204)
+def delete_project(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
+                   db: Session = Depends(get_session)) -> None:
+    p = owned_project(project_id, user, db)
+    scan_ids = list(db.scalars(select(Scan.id).where(Scan.project_id == p.id)))
+    db.delete(p)
+    db.flush()
+    for sid in scan_ids:
+        shutil.rmtree(ctx.settings.sources_dir / sid, ignore_errors=True)
+
+
+@router.get("/{project_id}/scans", response_model=Page[ScanSummary])
+def list_scans(project_id: str, limit: int = 20, offset: int = 0, user: User = Depends(current_user),
+               db: Session = Depends(get_session)) -> Page[ScanSummary]:
+    p = owned_project(project_id, user, db)
+    limit = max(1, min(limit, 100))
+    total = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0
+    rows = db.scalars(select(Scan).where(Scan.project_id == p.id).order_by(Scan.created_at.desc())
+                      .limit(limit).offset(max(offset, 0)))
+    return Page(items=[ScanSummary.model_validate(s) for s in rows], total=total, limit=limit, offset=offset)
+
+
+@router.post("/{project_id}/scans", response_model=ScanDetail, status_code=202)
+async def create_scan(
+    project_id: str,
+    file: UploadFile = File(...),
+    label: str = Form(default="", max_length=200),
+    audit: bool = Form(default=False),
+    user: User = Depends(current_user),
+    ctx: AppContext = Depends(get_ctx),
+    db: Session = Depends(get_session),
+) -> ScanDetail:
+    """Upload a ZIP of a Python code base; analysis runs in the background."""
+    p = owned_project(project_id, user, db)
+    limit = ctx.settings.max_upload_mb * 1024 * 1024
+    tmp_dir = Path(tempfile.mkdtemp(prefix="ss-upload-"))
+    try:
+        archive = tmp_dir / "upload.zip"
+        size = 0
+        with open(archive, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413,
+                                        f"upload exceeds {ctx.settings.max_upload_mb} MB")
+                out.write(chunk)
+        scan = Scan(project_id=p.id, created_by_id=user.id, status="queued", source_type="upload",
+                    label=(label or file.filename or "upload")[:200], config={"audit": True} if audit else {})
+        db.add(scan)
+        db.flush()
+        dest = ctx.settings.sources_dir / scan.id
+        try:
+            extract_zip(archive, dest, max_files=ctx.settings.max_archive_files,
+                        max_total_bytes=ctx.settings.max_extracted_mb * 1024 * 1024)
+        except ArchiveError as exc:
+            shutil.rmtree(dest, ignore_errors=True)
+            db.rollback()
+            raise HTTPException(422, str(exc)) from exc
+        db.commit()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    ctx.executor.submit(scan.id)
+    detail = ScanDetail.model_validate(scan)
+    return detail
+
+
+@router.get("/{project_id}/fixed")
+def fixed_findings(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> list[dict]:
+    """Findings that disappeared in a later scan, with time-to-fix."""
+    p = owned_project(project_id, user, db)
+    rows = db.scalars(select(FindingState).where(FindingState.project_id == p.id, FindingState.status == "fixed")
+                      .order_by(FindingState.fixed_at.desc()).limit(200))
+    return [{"fingerprint": s.fingerprint, "rule_id": s.rule_id, "title": s.title, "file": s.file,
+             "severity": s.severity, "first_seen_at": s.first_seen_at, "fixed_at": s.fixed_at} for s in rows]

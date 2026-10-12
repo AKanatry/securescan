@@ -1,0 +1,103 @@
+"""Server settings, loaded from environment variables prefixed ``SECURESCAN_`` (or a ``.env`` file)."""
+
+from __future__ import annotations
+
+import secrets
+import warnings
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SECURESCAN_", env_file=".env", extra="ignore")
+
+    environment: Literal["development", "production", "test"] = "development"
+    database_url: str = "sqlite:///./data/securescan.db"
+    data_dir: Path = Path("./data")
+
+    # --- auth
+    secret_key: str = ""
+    access_token_minutes: int = 30
+    refresh_token_days: int = 7
+    registration_open: bool = True
+    cookie_secure: bool | None = None  # default: True in production
+    login_rate_limit: int = 10  # attempts ...
+    login_rate_window_seconds: int = 60  # ... per window per client
+
+    # --- HTTP
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+    trusted_proxies: bool = False
+
+    # --- scanning
+    scan_mode: Literal["subprocess", "inline"] = "subprocess"
+    scan_workers: int = 2
+    scan_timeout_seconds: int = 300
+    max_upload_mb: int = 25
+    max_extracted_mb: int = 200
+    max_archive_files: int = 10_000
+    source_retention_days: int = 30
+
+    # --- AI assistance
+    ai_provider: Literal["offline", "anthropic"] = "offline"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    ai_timeout_seconds: int = 45
+
+    # --- static front end (production single-container deployment)
+    web_dist: Path | None = None
+
+    # --- observability
+    log_level: str = "INFO"
+    log_json: bool = True
+    metrics_enabled: bool = True
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [x.strip() for x in v.split(",") if x.strip()]
+        return v
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.is_production if self.cookie_secure is None else self.cookie_secure
+
+    def ensure_secret(self) -> str:
+        if self.secret_key:
+            if self.is_production and len(self.secret_key) < 32:
+                raise RuntimeError("SECURESCAN_SECRET_KEY must be at least 32 characters in production")
+            return self.secret_key
+        if self.is_production:
+            raise RuntimeError("SECURESCAN_SECRET_KEY must be set in production")
+        key_file = self.data_dir / ".dev_secret"
+        try:
+            if key_file.exists():
+                return key_file.read_text().strip()
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            key = secrets.token_urlsafe(48)
+            key_file.write_text(key)
+            return key
+        except OSError:
+            warnings.warn("could not persist a development secret; using an ephemeral key", stacklevel=2)
+            return secrets.token_urlsafe(48)
+
+    @property
+    def sources_dir(self) -> Path:
+        return self.data_dir / "sources"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
