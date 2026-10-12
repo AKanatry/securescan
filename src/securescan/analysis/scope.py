@@ -11,6 +11,46 @@ from securescan.rules.spec import TaintSpec
 _PATH_PARAM_RE = re.compile(r"<(?:(\w+)(?:\([^>]*\))?:)?(\w+)>|\{(\w+)(?::\w+)?\}")
 _SAFE_CONVERTERS = frozenset({"int", "float", "uuid", "bool"})
 _FUNC_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+_FIELD_CACHE: dict[type, tuple[str, ...]] = {}
+
+
+def scope_nodes(body: list[ast.stmt]) -> list[ast.AST]:
+    """Every node of one lexical scope, computed with a single fast traversal.
+
+    Nested function bodies and lambdas are *not* entered (they are separate scopes) but their
+    decorators and default values, which execute in the enclosing scope, are. Class bodies are entered.
+    """
+    out: list[ast.AST] = []
+    append = out.append
+    stack: list[ast.AST] = list(body)
+    pop, push = stack.pop, stack.append
+    func_t, afunc_t, lambda_t, ast_t = ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.AST
+    cache = _FIELD_CACHE
+    while stack:
+        n = pop()
+        append(n)
+        t = type(n)
+        if t is func_t or t is afunc_t:
+            stack.extend(n.decorator_list)
+            stack.extend(n.args.defaults)
+            stack.extend(d for d in n.args.kw_defaults if d is not None)
+            continue
+        if t is lambda_t:
+            continue
+        fields = cache.get(t)
+        if fields is None:
+            fields = cache[t] = tuple(f for f in t._fields if f not in {"ctx", "op", "ops", "type_comment"})
+        for f in fields:
+            v = getattr(n, f, None)
+            if v is None:
+                continue
+            if v.__class__ is list:
+                for x in v:
+                    if isinstance(x, ast_t):
+                        push(x)
+            elif isinstance(v, ast_t):
+                push(v)
+    return out
 
 
 @dataclass(slots=True)
@@ -42,8 +82,22 @@ class FuncInfo:
     children: dict[str, FuncInfo] = field(default_factory=dict)
     handler: HandlerInfo | None = None
     decorators: list[str] = field(default_factory=list)  # qualified decorator names
-    local_names: set[str] = field(default_factory=set)
     is_module_body: bool = False
+    _nodes: list[ast.AST] | None = None
+    _locals: set[str] | None = None
+
+    @property
+    def nodes(self) -> list[ast.AST]:
+        """All nodes of this function's scope (computed once, shared by every analysis pass)."""
+        if self._nodes is None:
+            self._nodes = scope_nodes(self.body)
+        return self._nodes
+
+    @property
+    def local_names(self) -> set[str]:
+        if self._locals is None:
+            self._locals = set() if self.is_module_body else _local_names(self.nodes, self.params)
+        return self._locals
 
     @property
     def self_name(self) -> str | None:
@@ -182,26 +236,18 @@ def _params(node: ast.FunctionDef | ast.AsyncFunctionDef, module: ModuleInfo) ->
     return out
 
 
-def _local_names(body: list[ast.stmt], params: list[ParamInfo]) -> set[str]:
+def _local_names(nodes: list[ast.AST], params: list[ParamInfo]) -> set[str]:
     names = {p.name for p in params}
-    stack: list[ast.AST] = list(body)
-    while stack:
-        n = stack.pop()
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store | ast.Del):
-            names.add(n.id)
-        elif isinstance(n, (*_FUNC_TYPES, ast.ClassDef)):
+    for n in nodes:
+        t = type(n)
+        if t is ast.Name:
+            if not isinstance(n.ctx, ast.Load):
+                names.add(n.id)
+        elif t is ast.FunctionDef or t is ast.AsyncFunctionDef or t is ast.ClassDef:
             names.add(n.name)
-            for d in n.decorator_list:
-                stack.append(d)
-            continue  # nested scope
-        elif isinstance(n, ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp):
-            if isinstance(n, ast.Lambda):
-                continue
-            # comprehension targets are local to the comprehension but harmless to include
-        elif isinstance(n, ast.ExceptHandler) and n.name:
+        elif t is ast.ExceptHandler and n.name:
             names.add(n.name)
         # imports (even function-local ones) are resolved through the module-wide import table
-        stack.extend(ast.iter_child_nodes(n))
     return names
 
 
@@ -277,60 +323,79 @@ def _detect_function_handler(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | Non
     return None
 
 
-class _Collector(ast.NodeVisitor):
-    """Walks a module and registers every function / class / method."""
+def _child_stmt_lists(stmt: ast.stmt):
+    """Statement lists nested directly in a compound statement (never descends into expressions)."""
+    t = type(stmt)
+    if t in {ast.If, ast.For, ast.AsyncFor, ast.While}:
+        yield stmt.body
+        yield stmt.orelse
+    elif t in {ast.With, ast.AsyncWith}:
+        yield stmt.body
+    elif t is ast.Try or t.__name__ == "TryStar":
+        yield stmt.body
+        for h in stmt.handlers:
+            yield h.body
+        yield stmt.orelse
+        yield stmt.finalbody
+    elif t.__name__ == "Match":
+        for case in stmt.cases:
+            yield case.body
+
+
+class _Collector:
+    """Registers every function / class / method of a module (statement-level traversal only)."""
 
     def __init__(self, module: ModuleInfo, spec: TaintSpec) -> None:
         self.m = module
         self.spec = spec
-        self.func_stack: list[FuncInfo] = []
-        self.class_stack: list[ClassInfo] = []
 
-    def _qual(self, name: str) -> str:
-        if self.func_stack:
-            return f"{self.func_stack[-1].qual}.<locals>.{name}"
-        if self.class_stack:
-            return f"{self.class_stack[-1].qual}.{name}"
+    def run(self) -> None:
+        self.walk(self.m.tree.body, None, None)
+
+    def walk(self, body: list[ast.stmt], func: FuncInfo | None, cls: ClassInfo | None) -> None:
+        for stmt in body:
+            t = type(stmt)
+            if t is ast.ClassDef:
+                self.visit_class(stmt, func, cls)
+            elif t is ast.FunctionDef or t is ast.AsyncFunctionDef:
+                self.visit_func(stmt, func, cls)
+            else:
+                for sub in _child_stmt_lists(stmt):
+                    self.walk(sub, func, cls)
+
+    @staticmethod
+    def _qual(name: str, func: FuncInfo | None, cls: ClassInfo | None) -> str:
+        if func is not None:
+            return f"{func.qual}.<locals>.{name}"
+        if cls is not None:
+            return f"{cls.qual}.{name}"
         return name
 
-    def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        qual = self._qual(node.name)
+    def visit_class(self, node: ast.ClassDef, func: FuncInfo | None, cls: ClassInfo | None) -> None:
+        qual = self._qual(node.name, func, cls)
         bases = [b for b in (_decorator_name(x, self.m) for x in node.bases) if b]
         ci = ClassInfo(f"{self.m.name}:{qual}", qual, node.name, node, self.m, bases)
         self.m.classes[qual] = ci
-        # decorators / bases are evaluated in the enclosing scope; the body is the class scope
-        self.class_stack.append(ci)
-        saved, self.func_stack = self.func_stack, []
-        for stmt in node.body:
-            self.visit(stmt)
-        self.func_stack = saved
-        self.class_stack.pop()
+        self.walk(node.body, None, ci)
 
-    def _visit_func(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        qual = self._qual(node.name)
-        cls = self.class_stack[-1] if self.class_stack and not self.func_stack else None
+    def visit_func(self, node: ast.FunctionDef | ast.AsyncFunctionDef, func: FuncInfo | None,
+                   cls: ClassInfo | None) -> None:
+        qual = self._qual(node.name, func, cls)
+        owner = cls if func is None else None
         params = _params(node, self.m)
         fn = FuncInfo(
-            key=f"{self.m.name}:{qual}", qual=qual, name=node.name, node=node, module=self.m, cls=cls,
-            params=params, body=node.body, parent=self.func_stack[-1] if self.func_stack else None,
+            key=f"{self.m.name}:{qual}", qual=qual, name=node.name, node=node, module=self.m, cls=owner,
+            params=params, body=node.body, parent=func,
             decorators=[d for d in (_decorator_name(x, self.m) for x in node.decorator_list) if d]
             + [x.id for x in node.decorator_list if isinstance(x, ast.Name)],
         )
-        fn.local_names = _local_names(node.body, params)
-        fn.handler = _detect_function_handler(fn, self.spec)
         self.m.functions[qual] = fn
         self.m.all_funcs.append(fn)
-        if fn.parent is not None:
-            fn.parent.children[node.name] = fn
-        if cls is not None:
-            cls.methods[node.name] = fn
-        self.func_stack.append(fn)
-        for stmt in node.body:
-            self.visit(stmt)
-        self.func_stack.pop()
-
-    visit_FunctionDef = _visit_func
-    visit_AsyncFunctionDef = _visit_func
+        if func is not None:
+            func.children[node.name] = fn
+        if owner is not None:
+            owner.methods[node.name] = fn
+        self.walk(node.body, fn, None)
 
 
 def collect_module(module: ModuleInfo, spec: TaintSpec) -> None:
@@ -348,11 +413,12 @@ def collect_module(module: ModuleInfo, spec: TaintSpec) -> None:
                         module.const_values[t.id] = node.value
     for name in reassigned:
         module.const_values.pop(name, None)
-    _Collector(module, spec).visit(module.tree)
+    _Collector(module, spec).run()
+    for fn in module.all_funcs:
+        fn.handler = _detect_function_handler(fn, spec)
     body_fn = FuncInfo(
         key=f"{module.name}:<module>", qual="<module>", name="<module>", node=None, module=module,
         cls=None, params=[], body=module.tree.body, is_module_body=True,
     )
-    body_fn.local_names = set()
     module.module_func = body_fn
     module.all_funcs.append(body_fn)

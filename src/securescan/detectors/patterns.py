@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 from securescan.analysis.project import UNKNOWN, Project
 from securescan.analysis.scope import FuncInfo
@@ -38,20 +38,6 @@ _WEAK_TLS = frozenset({"PROTOCOL_SSLv2", "PROTOCOL_SSLv3", "PROTOCOL_TLSv1", "PR
                        "SSLv3", "TLSv1", "TLSv1_1"})
 _BIND_FUNCS = frozenset({"run", "bind", "serve", "listen", "start_server", "create_server", "HTTPServer",
                          "TCPServer", "ThreadingHTTPServer", "ThreadingTCPServer", "UDPServer"})
-
-
-def walk_scope(body: list[ast.stmt]) -> Iterator[ast.AST]:
-    """All nodes of one scope. Does not descend into nested functions/lambdas, does into class bodies."""
-    stack: list[ast.AST] = list(reversed(body))
-    while stack:
-        n = stack.pop()
-        yield n
-        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef):
-            stack.extend(reversed(n.decorator_list))  # decorators run in the enclosing scope
-            continue
-        if isinstance(n, ast.Lambda):
-            continue
-        stack.extend(reversed(list(ast.iter_child_nodes(n))))
 
 
 def _const(node: ast.AST | None) -> object:
@@ -106,14 +92,15 @@ class PatternDetector:
     # ---------------------------------------------------------------- driver
     def run(self, fn: FuncInfo) -> None:
         self.fn = fn
-        for node in walk_scope(fn.body):
-            if isinstance(node, ast.Call):
+        for node in fn.nodes:
+            t = type(node)
+            if t is ast.Call:
                 self.check_call(node)
-            elif isinstance(node, ast.Assign):
+            elif t is ast.Assign:
                 self.check_assign(node)
-            elif isinstance(node, ast.Attribute):
+            elif t is ast.Attribute:
                 self.check_attribute(node)
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            elif t is ast.AnnAssign and node.value is not None:
                 self.check_assign_target(node.target, node.value, node)
         if fn.node is not None:
             self.check_decorators(fn)
@@ -283,7 +270,7 @@ class PatternDetector:
     def _resolve_single_assignment(self, node: ast.expr) -> ast.expr:
         if isinstance(node, ast.Name) and self.fn is not None:
             values: list[ast.expr] = []
-            for n in walk_scope(self.fn.body):
+            for n in self.fn.nodes:
                 if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets):
                     values.append(n.value)
                 elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == node.id:
@@ -412,7 +399,7 @@ class PatternDetector:
     def check_returns(self, fn: FuncInfo) -> None:
         if not _SENSITIVE_CTX.search(fn.name) or fn.node is None:
             return
-        for n in walk_scope(fn.body):
+        for n in fn.nodes:
             if isinstance(n, ast.Return) and n.value is not None:
                 for call in ast.walk(n.value):
                     if isinstance(call, ast.Call) and self._is_random_call(call):

@@ -16,6 +16,7 @@ from securescan.analysis.scope import (
 from securescan.rules.spec import TaintSpec
 
 UNKNOWN = "?"
+_BINDING_NODES = frozenset({ast.Assign, ast.AnnAssign, ast.With, ast.AsyncWith})
 _DJANGO_REQUEST = "django.http.HttpRequest"
 _DRF_REQUEST = "rest_framework.request.Request"
 
@@ -33,7 +34,7 @@ class Project:
         self.modules: dict[str, ModuleInfo] = {}
         self._suffix: dict[str, list[ModuleInfo]] = {}
         self._qualifiers: dict[str, Qualifier] = {}
-        self._field_types: dict[tuple[str, str], str | None] = {}
+        self._class_field_types: dict[str, dict[str, str]] = {}
         self._module_types: dict[str, dict[str, str]] = {}
         self._lookup_cache: dict[str, FuncInfo | ClassInfo | None] = {}
 
@@ -175,23 +176,30 @@ class Project:
         return out
 
     def field_type(self, cls: ClassInfo, attr: str) -> str | None:
-        key = (cls.key, attr)
-        if key in self._field_types:
-            return self._field_types[key]
-        self._field_types[key] = None  # recursion guard
-        found: str | None = None
-        for method in cls.methods.values():
-            q = Qualifier(self, method, scan=False)
-            for node in ast.walk(ast.Module(body=method.body, type_ignores=[])):
-                if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                    t = node.targets[0]
-                    if isinstance(t, ast.Attribute) and t.attr == attr and isinstance(t.value, ast.Name) \
-                            and t.value.id == method.self_name:
-                        ty = q.type_of(node.value)
-                        if ty:
-                            found = ty
-        self._field_types[key] = found
-        return found
+        """Type of ``self.<attr>``, inferred once per class from all ``self.attr = <expr>`` assignments."""
+        table = self._class_field_types.get(cls.key)
+        if table is None:
+            table = self._class_field_types[cls.key] = {}  # recursion guard: partial table while computing
+            conflicts: set[str] = set()
+            quals = {name: Qualifier(self, m, scan=False) for name, m in cls.methods.items()}
+            for _ in range(2):  # second round resolves fields defined in terms of other fields
+                for name, method in cls.methods.items():
+                    self_name = method.self_name
+                    if self_name is None:
+                        continue
+                    for node in method.nodes:
+                        if type(node) is ast.Assign and len(node.targets) == 1:
+                            t = node.targets[0]
+                            if type(t) is ast.Attribute and type(t.value) is ast.Name and t.value.id == self_name                                     and t.attr not in conflicts:
+                                ty = quals[name].type_of(node.value)
+                                if ty is None:
+                                    continue
+                                if t.attr in table and table[t.attr] != ty:
+                                    conflicts.add(t.attr)
+                                    table.pop(t.attr, None)
+                                else:
+                                    table[t.attr] = ty
+        return table.get(attr)
 
     # -- call resolution --------------------------------------------------------------------
     def resolve_call(self, func: ast.expr, fn: FuncInfo) -> Resolved | None:
@@ -299,14 +307,19 @@ class Qualifier:
             self.var_types[fn.self_name] = "@" + fn.cls.key
 
     def _scan_assignments(self) -> None:
-        body = ast.Module(body=self.fn.body, type_ignores=[])
+        assigns = [n for n in self.fn.nodes if type(n) in _BINDING_NODES]
+        if not assigns:
+            return
         for _ in range(2):
-            for node in _walk_scope(body):
-                if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                    self._record(node.targets[0], node.value)
-                elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                    self._record(node.target, node.value)
-                elif isinstance(node, ast.With | ast.AsyncWith):
+            for node in assigns:
+                t = type(node)
+                if t is ast.Assign:
+                    if len(node.targets) == 1:
+                        self._record(node.targets[0], node.value)
+                elif t is ast.AnnAssign:
+                    if node.value is not None:
+                        self._record(node.target, node.value)
+                else:
                     for item in node.items:
                         if item.optional_vars is not None:
                             self._record(item.optional_vars, item.context_expr)
@@ -424,14 +437,3 @@ class Qualifier:
         """Variable-path key (``a``, ``a.b``) for state lookup, or None if not a plain path."""
         parts = _chain(node)
         return ".".join(parts) if parts else None
-
-
-def _walk_scope(node: ast.AST):
-    """Yield nodes of one function scope without descending into nested functions/classes/lambdas."""
-    stack = list(ast.iter_child_nodes(node))
-    while stack:
-        n = stack.pop()
-        yield n
-        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
-            continue
-        stack.extend(ast.iter_child_nodes(n))

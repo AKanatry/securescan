@@ -135,26 +135,31 @@ class SecretScanner:
 
     # -- AST: assignments, keyword arguments, dict literals, comparisons -------------------------
     def _scan_ast(self, module: ModuleInfo) -> None:
-        for node in ast.walk(module.tree):
-            if isinstance(node, ast.Assign):
-                for t in node.targets:
-                    self._check_pair(module, _target_name(t), node.value, node)
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                self._check_pair(module, _target_name(node.target), node.value, node)
-            elif isinstance(node, ast.keyword) and node.arg:
-                self._check_pair(module, node.arg, node.value, node.value)
-            elif isinstance(node, ast.Dict):
-                for k, v in zip(node.keys, node.values, strict=True):
-                    if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                        self._check_pair(module, k.value, v, v)
-            elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq):
-                left, right = node.left, node.comparators[0]
-                for a, b in ((left, right), (right, left)):
-                    nm = _target_name(a)
-                    if nm and isinstance(b, ast.Constant) and isinstance(b.value, str):
-                        self._check_pair(module, nm, b, node)
-            elif isinstance(node, ast.arguments):
-                self._check_defaults(module, node)
+        for fn in module.all_funcs:
+            for node in fn.nodes:
+                t = type(node)
+                if t is ast.Assign:
+                    for tgt in node.targets:
+                        self._check_pair(module, _target_name(tgt), node.value, node)
+                elif t is ast.AnnAssign:
+                    if node.value is not None:
+                        self._check_pair(module, _target_name(node.target), node.value, node)
+                elif t is ast.keyword:
+                    if node.arg:
+                        self._check_pair(module, node.arg, node.value, node.value)
+                elif t is ast.Dict:
+                    for k, v in zip(node.keys, node.values, strict=True):
+                        if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                            self._check_pair(module, k.value, v, v)
+                elif t is ast.Compare:
+                    if len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq):
+                        left, right = node.left, node.comparators[0]
+                        for a, b in ((left, right), (right, left)):
+                            nm = _target_name(a)
+                            if nm and isinstance(b, ast.Constant) and isinstance(b.value, str):
+                                self._check_pair(module, nm, b, node)
+                elif t is ast.FunctionDef or t is ast.AsyncFunctionDef:
+                    self._check_defaults(module, node.args)
 
     def _check_defaults(self, module: ModuleInfo, args: ast.arguments) -> None:
         pos = [*args.posonlyargs, *args.args]

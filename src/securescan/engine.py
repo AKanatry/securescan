@@ -113,9 +113,10 @@ class Scanner:
             except OSError as exc:
                 diags.append(Diagnostic(rel, "error", f"cannot read file: {exc.strerror or exc}"))
                 skipped += 1
+        read_ms = (time.perf_counter() - t0) * 1000
         result = self._scan(sources, diags)
         result.stats.files_skipped += skipped
-        result.stats.phase_ms["discover+read"] = (time.perf_counter() - t0) * 1000 - result.stats.duration_ms
+        result.stats.phase_ms["discover+read"] = read_ms
         result.stats.duration_ms = (time.perf_counter() - t0) * 1000
         return result
 

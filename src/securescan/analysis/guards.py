@@ -69,17 +69,19 @@ class GuardContext:
             return self.local_values[name]
         return self.module.const_values.get(name)
 
-    def const_collection(self, node: ast.expr) -> bool:
+    def const_collection(self, node: ast.expr, _depth: int = 0) -> bool:
+        if _depth > 4:  # self-referential assignments such as `flags = list(flags)`
+            return False
         if isinstance(node, ast.Tuple | ast.List | ast.Set):
             return bool(node.elts) and all(isinstance(e, ast.Constant) for e in node.elts)
         if isinstance(node, ast.Dict):
             return all(isinstance(k, ast.Constant) for k in node.keys if k is not None)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in \
                 {"frozenset", "set", "tuple", "list"} and len(node.args) == 1:
-            return self.const_collection(node.args[0])
+            return self.const_collection(node.args[0], _depth + 1)
         if isinstance(node, ast.Name):
             value = self.value_of(node.id)
-            return value is not None and self.const_collection(value)
+            return value is not None and self.const_collection(value, _depth + 1)
         return False
 
     def regex_text(self, node: ast.expr) -> str | None:

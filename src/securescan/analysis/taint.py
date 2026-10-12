@@ -565,6 +565,8 @@ class FunctionAnalyzer:
             if resolved.ctor:
                 return ts_union(ts_union(result, applied), everything)
             return ts_union(result, applied)
+        if isinstance(func, ast.Attribute) and func.attr in self.spec.neutral_methods:
+            return result
         # 5. in-place mutators (list.append, dict.update, ...)
         if isinstance(func, ast.Attribute) and func.attr in self.spec.mutators:
             key = self.q.chain_key(func.value)
@@ -882,28 +884,18 @@ def _single_assignments(fn: FuncInfo) -> dict[str, ast.expr]:
     """Names bound exactly once, by a plain assignment, in this function (resolves local constants)."""
     stores: dict[str, int] = {}
     values: dict[str, ast.expr] = {}
-    stack: list[ast.AST] = list(fn.body)
-    while stack:
-        n = stack.pop()
-        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
-            continue
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
-            stores[n.id] = stores.get(n.id, 0) + 1
-        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+    for n in fn.nodes:
+        t = type(n)
+        if t is ast.Name:
+            if isinstance(n.ctx, ast.Store):
+                stores[n.id] = stores.get(n.id, 0) + 1
+        elif t is ast.Assign and len(n.targets) == 1 and type(n.targets[0]) is ast.Name:
             values[n.targets[0].id] = n.value
-        stack.extend(ast.iter_child_nodes(n))
     return {k: v for k, v in values.items() if stores.get(k) == 1}
 
 
 def _calls_in(fn: FuncInfo):
-    stack: list[ast.AST] = list(fn.body)
-    while stack:
-        n = stack.pop()
-        if isinstance(n, ast.Call):
-            yield n
-        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
-            continue
-        stack.extend(ast.iter_child_nodes(n))
+    return [n for n in fn.nodes if type(n) is ast.Call]
 
 
 __all__ = ["FunctionAnalyzer", "Hit", "ParamSink", "SinkSpec", "Summary", "TaintContext", "TaintEngine"]

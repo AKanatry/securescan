@@ -1,0 +1,498 @@
+{
+  "findings": [
+    {
+      "rule_id": "SS003",
+      "rule_name": "code-injection",
+      "title": "Code injection",
+      "category": "taint",
+      "cwe": 94,
+      "owasp": "A03:2021-Injection",
+      "severity": "high",
+      "confidence": "high",
+      "message": "Untrusted input: `os.environ` (env) reaches `__import__` without being sanitised for code injection",
+      "location": {
+        "file": "sax/__init__.py",
+        "line": 93,
+        "col": 17,
+        "end_line": 93,
+        "end_col": 64
+      },
+      "snippet": "drv_module = __import__(parser_name,{},{},['create_parser'])",
+      "remediation": "Never evaluate input as code. Use ast.literal_eval for literals, a dispatch table for behaviours, or json for data.",
+      "traces": [
+        {
+          "source_kind": "env",
+          "steps": [
+            {
+              "kind": "source",
+              "location": {
+                "file": "sax/__init__.py",
+                "line": 62,
+                "col": 26,
+                "end_line": 62,
+                "end_col": 36
+              },
+              "message": "Untrusted input: `os.environ` (env)",
+              "code": "default_parser_list = os.environ[\"PY_SAX_PARSER\"].split(\",\")"
+            },
+            {
+              "kind": "assign",
+              "location": {
+                "file": "sax/__init__.py",
+                "line": 62,
+                "col": 4,
+                "end_line": 62,
+                "end_col": 64
+              },
+              "message": "Flows into `default_parser_list`",
+              "code": "default_parser_list = os.environ[\"PY_SAX_PARSER\"].split(\",\")"
+            },
+            {
+              "kind": "assign",
+              "location": {
+                "file": "sax/__init__.py",
+                "line": 74,
+                "col": 4,
+                "end_line": 86,
+                "end_col": 16
+              },
+              "message": "Flows into `parser_name`",
+              "code": "for parser_name in list(parser_list) + default_parser_list:"
+            },
+            {
+              "kind": "call",
+              "location": {
+                "file": "sax/__init__.py",
+                "line": 76,
+                "col": 19,
+                "end_line": 76,
+                "end_col": 46
+              },
+              "message": "Passed to `_create_parser()`",
+              "code": "return _create_parser(parser_name)"
+            },
+            {
+              "kind": "sink",
+              "location": {
+                "file": "sax/__init__.py",
+                "line": 93,
+                "col": 17,
+                "end_line": 93,
+                "end_col": 64
+              },
+              "message": "Reaches `__import__` (code-injection)",
+              "code": "drv_module = __import__(parser_name,{},{},['create_parser'])"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "source:env",
+        "interprocedural"
+      ],
+      "fingerprint": "48d29f2b1d844f0a0cc7add0"
+    },
+    {
+      "rule_id": "SS023",
+      "rule_name": "tls-verification-disabled",
+      "title": "TLS certificate verification disabled",
+      "category": "pattern",
+      "cwe": 295,
+      "owasp": "A02:2021-Cryptographic Failures",
+      "severity": "high",
+      "confidence": "high",
+      "message": "check_hostname disabled",
+      "location": {
+        "file": "sslproto.py",
+        "line": 57,
+        "col": 8,
+        "end_line": 57,
+        "end_col": 41
+      },
+      "snippet": "sslcontext.check_hostname = False",
+      "remediation": "Keep verification enabled; trust a private CA via the verify=<ca-bundle> argument if required.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "830d2c2fe5f39e64706953ed"
+    },
+    {
+      "rule_id": "SS004",
+      "rule_name": "path-traversal",
+      "title": "Path traversal",
+      "category": "taint",
+      "cwe": 22,
+      "owasp": "A01:2021-Broken Access Control",
+      "severity": "medium",
+      "confidence": "high",
+      "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli) reaches `open` without being sanitised for path traversal",
+      "location": {
+        "file": "server.py",
+        "line": 1401,
+        "col": 17,
+        "end_line": 1401,
+        "end_col": 68
+      },
+      "snippet": "with open(args.tls_password_file, \"r\", encoding=\"utf-8\") as f:",
+      "remediation": "Resolve the path (os.path.realpath) and verify it stays inside the intended base directory; prefer secure_filename or an ID-to-file mapping.",
+      "traces": [
+        {
+          "source_kind": "cli",
+          "steps": [
+            {
+              "kind": "source",
+              "location": {
+                "file": "server.py",
+                "line": 1390,
+                "col": 11,
+                "end_line": 1390,
+                "end_col": 30
+              },
+              "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli)",
+              "code": "args = parser.parse_args()"
+            },
+            {
+              "kind": "assign",
+              "location": {
+                "file": "server.py",
+                "line": 1390,
+                "col": 4,
+                "end_line": 1390,
+                "end_col": 30
+              },
+              "message": "Flows into `args`",
+              "code": "args = parser.parse_args()"
+            },
+            {
+              "kind": "sink",
+              "location": {
+                "file": "server.py",
+                "line": 1401,
+                "col": 17,
+                "end_line": 1401,
+                "end_col": 68
+              },
+              "message": "Reaches `open` (path-traversal)",
+              "code": "with open(args.tls_password_file, \"r\", encoding=\"utf-8\") as f:"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "source:cli"
+      ],
+      "fingerprint": "482ddb2eb9b1a502336983a9"
+    },
+    {
+      "rule_id": "SS004",
+      "rule_name": "path-traversal",
+      "title": "Path traversal",
+      "category": "taint",
+      "cwe": 22,
+      "owasp": "A01:2021-Broken Access Control",
+      "severity": "medium",
+      "confidence": "high",
+      "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli) reaches `open` without being sanitised for path traversal",
+      "location": {
+        "file": "tool.py",
+        "line": 88,
+        "col": 21,
+        "end_line": 88,
+        "end_col": 59
+      },
+      "snippet": "infile = open(options.infile, encoding='utf-8')",
+      "remediation": "Resolve the path (os.path.realpath) and verify it stays inside the intended base directory; prefer secure_filename or an ID-to-file mapping.",
+      "traces": [
+        {
+          "source_kind": "cli",
+          "steps": [
+            {
+              "kind": "source",
+              "location": {
+                "file": "tool.py",
+                "line": 73,
+                "col": 14,
+                "end_line": 73,
+                "end_col": 33
+              },
+              "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli)",
+              "code": "options = parser.parse_args()"
+            },
+            {
+              "kind": "assign",
+              "location": {
+                "file": "tool.py",
+                "line": 73,
+                "col": 4,
+                "end_line": 73,
+                "end_col": 33
+              },
+              "message": "Flows into `options`",
+              "code": "options = parser.parse_args()"
+            },
+            {
+              "kind": "sink",
+              "location": {
+                "file": "tool.py",
+                "line": 88,
+                "col": 21,
+                "end_line": 88,
+                "end_col": 59
+              },
+              "message": "Reaches `open` (path-traversal)",
+              "code": "infile = open(options.infile, encoding='utf-8')"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "source:cli"
+      ],
+      "fingerprint": "31730d20154785beec03f7f0"
+    },
+    {
+      "rule_id": "SS004",
+      "rule_name": "path-traversal",
+      "title": "Path traversal",
+      "category": "taint",
+      "cwe": 22,
+      "owasp": "A01:2021-Broken Access Control",
+      "severity": "medium",
+      "confidence": "high",
+      "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli) reaches `open` without being sanitised for path traversal",
+      "location": {
+        "file": "tool.py",
+        "line": 101,
+        "col": 22,
+        "end_line": 101,
+        "end_col": 66
+      },
+      "snippet": "outfile = open(options.outfile, 'w', encoding='utf-8')",
+      "remediation": "Resolve the path (os.path.realpath) and verify it stays inside the intended base directory; prefer secure_filename or an ID-to-file mapping.",
+      "traces": [
+        {
+          "source_kind": "cli",
+          "steps": [
+            {
+              "kind": "source",
+              "location": {
+                "file": "tool.py",
+                "line": 73,
+                "col": 14,
+                "end_line": 73,
+                "end_col": 33
+              },
+              "message": "Untrusted input: `argparse.ArgumentParser.parse_args` (cli)",
+              "code": "options = parser.parse_args()"
+            },
+            {
+              "kind": "assign",
+              "location": {
+                "file": "tool.py",
+                "line": 73,
+                "col": 4,
+                "end_line": 73,
+                "end_col": 33
+              },
+              "message": "Flows into `options`",
+              "code": "options = parser.parse_args()"
+            },
+            {
+              "kind": "sink",
+              "location": {
+                "file": "tool.py",
+                "line": 101,
+                "col": 22,
+                "end_line": 101,
+                "end_col": 66
+              },
+              "message": "Reaches `open` (path-traversal)",
+              "code": "outfile = open(options.outfile, 'w', encoding='utf-8')"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "source:cli"
+      ],
+      "fingerprint": "1c702706252534ea52726b68"
+    },
+    {
+      "rule_id": "SS022",
+      "rule_name": "insecure-random",
+      "title": "Insecure randomness for secrets",
+      "category": "pattern",
+      "cwe": 330,
+      "owasp": "A02:2021-Cryptographic Failures",
+      "severity": "medium",
+      "confidence": "high",
+      "message": "`random.randrange` used to generate `token`",
+      "location": {
+        "file": "generator.py",
+        "line": 388,
+        "col": 16,
+        "end_line": 388,
+        "end_col": 45
+      },
+      "snippet": "token = random.randrange(sys.maxsize)",
+      "remediation": "Use the secrets module (secrets.token_urlsafe, secrets.choice) or os.urandom.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "19f35f049938be56c3211e66"
+    },
+    {
+      "rule_id": "SS020",
+      "rule_name": "weak-hash",
+      "title": "Weak hash algorithm",
+      "category": "pattern",
+      "cwe": 328,
+      "owasp": "A02:2021-Cryptographic Failures",
+      "severity": "medium",
+      "confidence": "medium",
+      "message": "SHA1 is cryptographically broken",
+      "location": {
+        "file": "request.py",
+        "line": 1113,
+        "col": 14,
+        "end_line": 1113,
+        "end_col": 29
+      },
+      "snippet": "dig = hashlib.sha1(b).hexdigest()",
+      "remediation": "Use SHA-256+ for integrity and a password KDF (argon2, bcrypt, scrypt, PBKDF2) for passwords.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "e8d923cca115457b3412817a"
+    },
+    {
+      "rule_id": "SS026",
+      "rule_name": "shell-true",
+      "title": "subprocess with shell=True",
+      "category": "pattern",
+      "cwe": 78,
+      "owasp": "A03:2021-Injection",
+      "severity": "medium",
+      "confidence": "medium",
+      "message": "`subprocess.Popen(..., shell=True)` with a dynamically built command",
+      "location": {
+        "file": "unix_events.py",
+        "line": 844,
+        "col": 25,
+        "end_line": 846,
+        "end_col": 68
+      },
+      "snippet": "self._proc = subprocess.Popen(",
+      "remediation": "Pass an argument list and omit shell=True.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "89243c8f7108f5358460ddc2"
+    },
+    {
+      "rule_id": "SS034",
+      "rule_name": "insecure-cookie",
+      "title": "Cookie without Secure/HttpOnly",
+      "category": "pattern",
+      "cwe": 614,
+      "owasp": "A05:2021-Security Misconfiguration",
+      "severity": "low",
+      "confidence": "medium",
+      "message": "Cookie set without secure / httponly",
+      "location": {
+        "file": "cookiejar.py",
+        "line": 1662,
+        "col": 16,
+        "end_line": 1662,
+        "end_col": 39
+      },
+      "snippet": "self.set_cookie(cookie)",
+      "remediation": "Set secure=True, httponly=True and an appropriate samesite value.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "50dff290557f47859d6ba995"
+    },
+    {
+      "rule_id": "SS034",
+      "rule_name": "insecure-cookie",
+      "title": "Cookie without Secure/HttpOnly",
+      "category": "pattern",
+      "cwe": 614,
+      "owasp": "A05:2021-Security Misconfiguration",
+      "severity": "low",
+      "confidence": "medium",
+      "message": "Cookie set without secure / httponly",
+      "location": {
+        "file": "cookiejar.py",
+        "line": 1689,
+        "col": 20,
+        "end_line": 1689,
+        "end_col": 43
+      },
+      "snippet": "self.set_cookie(cookie)",
+      "remediation": "Set secure=True, httponly=True and an appropriate samesite value.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "50dff290557f47859d6ba995"
+    },
+    {
+      "rule_id": "SS034",
+      "rule_name": "insecure-cookie",
+      "title": "Cookie without Secure/HttpOnly",
+      "category": "pattern",
+      "cwe": 614,
+      "owasp": "A05:2021-Security Misconfiguration",
+      "severity": "low",
+      "confidence": "medium",
+      "message": "Cookie set without secure / httponly",
+      "location": {
+        "file": "cookiejar.py",
+        "line": 1972,
+        "col": 20,
+        "end_line": 1972,
+        "end_col": 38
+      },
+      "snippet": "self.set_cookie(c)",
+      "remediation": "Set secure=True, httponly=True and an appropriate samesite value.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "938f8a5206c0b07c647d7e48"
+    },
+    {
+      "rule_id": "SS034",
+      "rule_name": "insecure-cookie",
+      "title": "Cookie without Secure/HttpOnly",
+      "category": "pattern",
+      "cwe": 614,
+      "owasp": "A05:2021-Security Misconfiguration",
+      "severity": "low",
+      "confidence": "medium",
+      "message": "Cookie set without secure / httponly",
+      "location": {
+        "file": "cookiejar.py",
+        "line": 2074,
+        "col": 16,
+        "end_line": 2074,
+        "end_col": 34
+      },
+      "snippet": "self.set_cookie(c)",
+      "remediation": "Set secure=True, httponly=True and an appropriate samesite value.",
+      "traces": [],
+      "tags": [],
+      "fingerprint": "938f8a5206c0b07c647d7e48"
+    }
+  ],
+  "diagnostics": [],
+  "stats": {
+    "files_scanned": 97,
+    "files_skipped": 0,
+    "lines_of_code": 44463,
+    "functions_analyzed": 2846,
+    "taint_iterations": 27179,
+    "duration_ms": 4405.42,
+    "phase_ms": {
+      "parse+index": 1080.14,
+      "detectors": 1176.98,
+      "taint": 2056.56,
+      "postprocess": 0.13,
+      "discover+read": 90.95
+    }
+  },
+  "suppressed": 0
+}
