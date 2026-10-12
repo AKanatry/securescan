@@ -75,6 +75,7 @@ class Scan(Base):
     stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     counts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # severity -> n
     diagnostics: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    entry_points: Mapped[list[Any]] = mapped_column(JSON, default=list, server_default="[]")  # attack surface
     total_findings: Mapped[int] = mapped_column(Integer, default=0)
     new_count: Mapped[int] = mapped_column(Integer, default=0)
     fixed_count: Mapped[int] = mapped_column(Integer, default=0)

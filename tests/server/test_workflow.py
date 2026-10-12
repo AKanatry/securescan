@@ -156,3 +156,28 @@ def test_project_delete_removes_sources(client, user_token, project, settings):
     assert client.delete(f"/api/projects/{project['id']}", headers=h).status_code == 204
     assert not (settings.sources_dir / scan["id"]).exists()
     assert client.get(f"/api/scans/{scan['id']}", headers=h).status_code == 404
+
+
+def test_dashboard_priority_queue_owasp_and_project_health(client, user_token, project):
+    h = auth(user_token)
+    scan = upload(client, project["id"], h, {"app.py": VULN_APP})
+    wait_for_scan(client, scan["id"], h)
+    d = client.get("/api/dashboard", headers=h).json()
+    q = d["priority_queue"]
+    assert q and q[0]["priority"] >= q[-1]["priority"] and q[0]["project"] == "demo"
+    assert any("Injection" in o["category"] for o in d["owasp"])
+    ph = d["projects_health"][0]
+    assert ph["grade"] in {"C", "D", "F"} and ph["total"] >= 3 and ph["trend"] == [ph["total"]]
+    assert d["new_since_last"] >= 3
+
+
+def test_attack_surface_lists_entry_points_with_reachable_findings(client, user_token, project):
+    h = auth(user_token)
+    scan = upload(client, project["id"], h, {"app.py": VULN_APP})
+    wait_for_scan(client, scan["id"], h)
+    surface = client.get(f"/api/scans/{scan['id']}/surface", headers=h).json()
+    routes = {e["route"]: e for e in surface}
+    assert set(routes) == {"/user", "/ping"}
+    assert routes["/ping"]["severity"] == "critical" and routes["/ping"]["findings"][0]["title"].startswith("OS command")
+    assert routes["/user"]["methods"] == ["GET"] and routes["/user"]["counts"]["high"] == 1
+    assert surface[0]["severity"] == "critical"  # most dangerous endpoint first

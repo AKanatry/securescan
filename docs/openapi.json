@@ -865,6 +865,59 @@
         }
       }
     },
+    "/api/scans/{scan_id}/surface": {
+      "get": {
+        "tags": [
+          "scans"
+        ],
+        "summary": "Attack Surface",
+        "description": "HTTP entry points of the scanned project with the active findings reachable from each.",
+        "operationId": "attack_surface_api_scans__scan_id__surface_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Attack Surface Api Scans  Scan Id  Surface Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/files": {
       "get": {
         "tags": [
@@ -1499,6 +1552,38 @@
               }
             ],
             "title": "Mean Days To Fix"
+          },
+          "priority_queue": {
+            "items": {
+              "$ref": "#/components/schemas/QueueItem"
+            },
+            "type": "array",
+            "title": "Priority Queue"
+          },
+          "owasp": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Owasp"
+          },
+          "projects_health": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectHealth"
+            },
+            "type": "array",
+            "title": "Projects Health"
+          },
+          "new_since_last": {
+            "type": "integer",
+            "title": "New Since Last",
+            "default": 0
+          },
+          "fixed_since_last": {
+            "type": "integer",
+            "title": "Fixed Since Last",
+            "default": 0
           }
         },
         "type": "object",
@@ -1922,6 +2007,114 @@
         ],
         "title": "Page[ScanSummary]"
       },
+      "ProjectHealth": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "risk_score": {
+            "type": "number",
+            "title": "Risk Score"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "last_scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Scan Id"
+          },
+          "last_scan_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Scan At"
+          },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
+          },
+          "trend": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Trend"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "new": {
+            "type": "integer",
+            "title": "New"
+          },
+          "fixed": {
+            "type": "integer",
+            "title": "Fixed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "grade",
+          "risk_score",
+          "counts",
+          "total",
+          "last_scan_id",
+          "last_scan_at",
+          "scanning",
+          "trend",
+          "delta",
+          "new",
+          "fixed"
+        ],
+        "title": "ProjectHealth"
+      },
       "ProjectIn": {
         "properties": {
           "name": {
@@ -2079,6 +2272,69 @@
         },
         "type": "object",
         "title": "ProjectPatch"
+      },
+      "QueueItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "scan_id": {
+            "type": "string",
+            "title": "Scan Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line"
+          },
+          "priority": {
+            "type": "number",
+            "title": "Priority"
+          },
+          "is_new": {
+            "type": "boolean",
+            "title": "Is New"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "scan_id",
+          "project_id",
+          "project",
+          "rule_id",
+          "title",
+          "severity",
+          "file",
+          "line",
+          "priority",
+          "is_new"
+        ],
+        "title": "QueueItem"
       },
       "RegisterIn": {
         "properties": {

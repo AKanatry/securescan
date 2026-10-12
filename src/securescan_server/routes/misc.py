@@ -16,7 +16,7 @@ from securescan_server import scoring
 from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
 from securescan_server.models import FindingRecord, FindingState, Project, Scan, User
 from securescan_server.queries import SEV_LABELS, active_counts, latest_scans, weighted_risk
-from securescan_server.schemas import DashboardOut, RuleOut, SnippetIn
+from securescan_server.schemas import DashboardOut, ProjectHealth, QueueItem, RuleOut, SnippetIn
 from securescan_server.service import ACTIVE_STATUSES
 
 router = APIRouter(tags=["misc"])
@@ -105,11 +105,48 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_sess
         if pairs:
             days = [max((b - a) / timedelta(days=1), 0.0) for a, b in pairs]
             mttf = round(sum(days) / len(days), 2)
+    queue: list[QueueItem] = []
+    owasp: list[dict] = []
+    if latest_ids:
+        scan_project = {s.id: pid for pid, s in latest.items()}
+        for r in db.scalars(select(FindingRecord)
+                            .where(FindingRecord.scan_id.in_(latest_ids), FindingRecord.status.in_(ACTIVE_STATUSES))
+                            .order_by(FindingRecord.priority.desc(), FindingRecord.severity.desc()).limit(8)):
+            pid = scan_project.get(r.scan_id, "")
+            queue.append(QueueItem(id=r.id, scan_id=r.scan_id, project_id=pid, project=names.get(pid, ""),
+                                   rule_id=r.rule_id, title=r.title, severity=SEV_LABELS[r.severity], file=r.file,
+                                   line=r.line, priority=r.priority, is_new=r.is_new))
+        for cat, n, sev in db.execute(
+                select(FindingRecord.owasp, func.count(), func.max(FindingRecord.severity))
+                .where(FindingRecord.scan_id.in_(latest_ids), FindingRecord.status.in_(ACTIVE_STATUSES))
+                .group_by(FindingRecord.owasp).order_by(func.count().desc())):
+            owasp.append({"category": cat or "Uncategorised", "count": n, "max_severity": SEV_LABELS[sev]})
+
+    health: list[ProjectHealth] = []
+    for p in projects:
+        done = list(db.scalars(select(Scan).where(Scan.project_id == p.id, Scan.source_type == "upload",
+                                                  Scan.status == "completed")
+                               .order_by(Scan.created_at.desc()).limit(8)))
+        running = db.scalar(select(func.count()).select_from(Scan)
+                            .where(Scan.project_id == p.id, Scan.status.in_(["queued", "running"]))) or 0
+        cur = done[0] if done else None
+        health.append(ProjectHealth(
+            id=p.id, name=p.name, grade=scoring.grade(weighted_risk(db, [cur.id])) if cur else None,
+            risk_score=cur.risk_score if cur else 0.0, counts=counts_per_scan.get(cur.id, {}) if cur else {},
+            total=sum(counts_per_scan.get(cur.id, {}).values()) if cur else 0, last_scan_id=cur.id if cur else None,
+            last_scan_at=cur.created_at if cur else None, scanning=bool(running),
+            trend=[s.total_findings for s in reversed(done)],
+            delta=(done[0].total_findings - done[1].total_findings) if len(done) > 1 else None,
+            new=cur.new_count if cur else 0, fixed=cur.fixed_count if cur else 0))
+    health.sort(key=lambda h: (-h.risk_score, h.name))
+
     risk = weighted_risk(db, latest_ids)
     return DashboardOut(
         projects=len(projects), scans=scan_count or 0, active_counts=totals, total_active=sum(totals.values()),
         risk_score=risk, grade=scoring.grade(risk) if latest_ids else "-", trend=trend, top_rules=top_rules,
-        top_files=top_files, recent_scans=recent_out, mean_days_to_fix=mttf)
+        top_files=top_files, recent_scans=recent_out, mean_days_to_fix=mttf, priority_queue=queue, owasp=owasp,
+        projects_health=health, new_since_last=sum(s.new_count for s in latest.values()),
+        fixed_since_last=sum(s.fixed_count for s in latest.values()))
 
 
 # ---------------------------------------------------------------------------------- health

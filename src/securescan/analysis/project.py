@@ -12,6 +12,7 @@ from securescan.analysis.scope import (
     ModuleInfo,
     _chain,
     _framework_kind,
+    _looks_authenticated,
 )
 from securescan.rules.spec import TaintSpec
 
@@ -74,7 +75,8 @@ class Project:
                     continue
                 for name, fn in ci.methods.items():
                     if fn.handler is None and name in hs.method_names:
-                        fn.handler = HandlerInfo(kind=kind if kind != "generic" else "tornado")
+                        fn.handler = HandlerInfo(kind=kind if kind != "generic" else "tornado",
+                                                 methods=[name.upper()], auth=_looks_authenticated(fn))
 
     # -- symbol lookup ----------------------------------------------------------------------
     def _module_for(self, dotted: str) -> ModuleInfo | None:

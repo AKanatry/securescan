@@ -187,10 +187,12 @@ class ScanResult:
     diagnostics: list[Diagnostic] = field(default_factory=list)
     stats: ScanStats = field(default_factory=ScanStats)
     suppressed: int = 0
+    entry_points: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "findings": [f.to_dict() for f in self.findings],
+            "entry_points": self.entry_points,
             "diagnostics": [d.to_dict() for d in self.diagnostics],
             "stats": self.stats.to_dict(),
             "suppressed": self.suppressed,

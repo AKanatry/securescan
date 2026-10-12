@@ -68,10 +68,10 @@ def _param_type(doc: dict[str, Any], param: dict[str, Any]) -> str | None:
     return schema.get("type") or param.get("type")
 
 
-def operations(doc: dict[str, Any]) -> list[tuple[str, dict[str, str | None]]]:
-    """Return ``(operationId, {param_name: declared_type})`` for every operation in the spec."""
-    out: list[tuple[str, dict[str, str | None]]] = []
-    for path_item in doc.get("paths", {}).values():
+def operations(doc: dict[str, Any]) -> list[tuple[str, dict[str, str | None], str, str]]:
+    """Return ``(operationId, {param_name: declared_type}, path, METHOD)`` for every operation in the spec."""
+    out: list[tuple[str, dict[str, str | None], str, str]] = []
+    for api_path, path_item in doc.get("paths", {}).items():
         path_item = _deref(doc, path_item)
         shared = [_deref(doc, p) for p in path_item.get("parameters", []) or []]
         controller = path_item.get("x-openapi-router-controller") or path_item.get("x-swagger-router-controller")
@@ -89,7 +89,7 @@ def operations(doc: dict[str, Any]) -> list[tuple[str, dict[str, str | None]]]:
                 if isinstance(p, dict) and p.get("name"):
                     name = re.sub(r"\W", "_", str(p["name"]))
                     params[name] = _param_type(doc, p)
-            out.append((str(op_id), params))
+            out.append((str(op_id), params, str(api_path), method.upper()))
     return out
 
 
@@ -97,7 +97,7 @@ def apply_specs(project: Project, specs: list[dict[str, Any]]) -> int:
     """Mark functions referenced by operationIds as HTTP handlers. Returns the number of handlers bound."""
     bound = 0
     for doc in specs:
-        for op_id, params in operations(doc):
+        for op_id, params, api_path, http_method in operations(doc):
             target = project.lookup_qualified(op_id)
             if not isinstance(target, FuncInfo):
                 # connexion also accepts "module:function"
@@ -106,8 +106,11 @@ def apply_specs(project: Project, specs: list[dict[str, Any]]) -> int:
                 continue
             conv = {n: ("int" if t in _VALIDATED_TYPES else None) for n, t in params.items()}
             if target.handler is None:
-                target.handler = HandlerInfo(kind="openapi", path_params=conv)
+                target.handler = HandlerInfo(kind="openapi", path_params=conv, route=api_path, methods=[http_method])
             else:
                 target.handler.path_params.update(conv)
+                target.handler.route = target.handler.route or api_path
+                if http_method not in target.handler.methods:
+                    target.handler.methods.append(http_method)
             bound += 1
     return bound

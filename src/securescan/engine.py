@@ -13,6 +13,7 @@ from pathlib import Path
 from securescan.analysis.openapi import apply_specs, looks_like_spec_file, parse_spec
 from securescan.analysis.project import Project
 from securescan.analysis.scope import ModuleInfo, collect_module
+from securescan.analysis.surface import build_entry_points
 from securescan.analysis.taint import TaintEngine
 from securescan.config import Config, glob_to_regex, is_test_path
 from securescan.detectors.patterns import detect_patterns
@@ -197,7 +198,9 @@ class Scanner:
         t = time.perf_counter()
         findings, suppressed = self._apply_policy(postprocess(findings), suppressions)
         phases["postprocess"] = (time.perf_counter() - t) * 1000
-        return ScanResult(findings=findings, diagnostics=diags, stats=stats, suppressed=suppressed)
+        entry_points = build_entry_points(project, self.spec, findings)
+        return ScanResult(findings=findings, diagnostics=diags, stats=stats, suppressed=suppressed,
+                          entry_points=entry_points)
 
     def _parse(self, rel: str, src: str, diags: list[Diagnostic]) -> ast.Module | None:
         try:

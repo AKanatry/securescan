@@ -126,6 +126,28 @@ def list_findings(
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
+@router.get("/{scan_id}/surface")
+def attack_surface(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[dict]:
+    """HTTP entry points of the scanned project with the active findings reachable from each."""
+    scan = owned_scan(scan_id, user, db)
+    recs = {r.fingerprint: r for r in db.scalars(select(FindingRecord).where(
+        FindingRecord.scan_id == scan_id, FindingRecord.status.in_(["open", "confirmed"])))}
+    out = []
+    for e in scan.entry_points or []:
+        items = [recs[fp] for fp in e.get("findings", []) if fp in recs]
+        counts = {s: 0 for s in SEV_LABELS.values()}
+        for r in items:
+            counts[SEV_LABELS[r.severity]] += 1
+        entry = {k: v for k, v in e.items() if k != "findings"}
+        entry["counts"] = counts
+        entry["findings"] = [{"id": r.id, "title": r.title, "severity": SEV_LABELS[r.severity], "line": r.line,
+                              "file": r.file} for r in sorted(items, key=lambda x: -x.severity)]
+        entry["severity"] = max((SEV_LABELS[r.severity] for r in items),
+                                key=lambda lab: list(SEV_LABELS.values()).index(lab), default=None)
+        out.append(entry)
+    return out
+
+
 @router.get("/{scan_id}/files")
 def list_files(scan_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[dict]:
     """Files with at least one active finding, plus finding counts per file (drives the file tree)."""

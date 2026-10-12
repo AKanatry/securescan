@@ -211,6 +211,36 @@ class RuleOut(BaseModel):
     remediation: str
 
 
+class QueueItem(BaseModel):
+    id: str
+    scan_id: str
+    project_id: str
+    project: str
+    rule_id: str
+    title: str
+    severity: str
+    file: str
+    line: int
+    priority: float
+    is_new: bool
+
+
+class ProjectHealth(BaseModel):
+    id: str
+    name: str
+    grade: str | None
+    risk_score: float
+    counts: dict[str, int]
+    total: int
+    last_scan_id: str | None
+    last_scan_at: datetime | None
+    scanning: bool
+    trend: list[int]
+    delta: int | None
+    new: int
+    fixed: int
+
+
 class DashboardOut(BaseModel):
     projects: int
     scans: int
@@ -223,3 +253,8 @@ class DashboardOut(BaseModel):
     top_files: list[dict[str, Any]]
     recent_scans: list[dict[str, Any]]
     mean_days_to_fix: float | None
+    priority_queue: list[QueueItem] = Field(default_factory=list)
+    owasp: list[dict[str, Any]] = Field(default_factory=list)
+    projects_health: list[ProjectHealth] = Field(default_factory=list)
+    new_since_last: int = 0
+    fixed_since_last: int = 0

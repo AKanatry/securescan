@@ -68,6 +68,9 @@ class HandlerInfo:
     kind: str  # flask | fastapi | django | drf | tornado | generic
     path_params: dict[str, str | None] = field(default_factory=dict)  # name -> converter
     returns_html: bool = False  # return values are rendered as text/html (Flask)
+    route: str | None = None  # URL path pattern when it is declared in code or in an OpenAPI spec
+    methods: list[str] = field(default_factory=list)  # HTTP methods ("GET", "POST", ...)
+    auth: bool = False  # an authentication/authorisation decorator or injected credential was detected
 
 
 @dataclass(slots=True, eq=False)
@@ -298,7 +301,50 @@ def _framework_kind(module: ModuleInfo) -> str:
     return "generic"
 
 
+_AUTH_HINTS = ("login_required", "permission_required", "jwt_required", "auth_required", "requires_auth",
+               "authenticated", "admin_required", "user_passes_test", "token_required", "roles_required",
+               "permission_classes", "has_permission")
+_AUTH_PARAM_HINTS = ("user", "token", "auth", "principal", "credentials", "session")
+_VERB_ATTRS = {"get", "post", "put", "delete", "patch", "head", "options"}
+
+
+def _looks_authenticated(fn: FuncInfo) -> bool:
+    """Best-effort: a decorator such as ``@login_required`` or an injected ``current_user`` dependency."""
+    node = fn.node
+    if node is None:
+        return False
+    for dec in node.decorator_list:
+        chain = _chain(dec.func if isinstance(dec, ast.Call) else dec)
+        if chain and any(h in chain[-1].lower() for h in _AUTH_HINTS):
+            return True
+    return any(p.injected and any(h in p.name.lower() for h in _AUTH_PARAM_HINTS) for p in fn.params)
+
+
+def _decorator_methods(node: ast.FunctionDef | ast.AsyncFunctionDef, attr: str) -> list[str]:
+    if attr in _VERB_ATTRS:
+        return [attr.upper()]
+    if attr == "websocket":
+        return ["WS"]
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Call):
+            for kw in dec.keywords:
+                if kw.arg == "methods" and isinstance(kw.value, ast.List | ast.Tuple):
+                    return [str(e.value).upper() for e in kw.value.elts if isinstance(e, ast.Constant)]
+    return ["GET"]
+
+
 def _detect_function_handler(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | None:
+    info = _detect_handler_kind(fn, spec)
+    if info is not None:
+        info.auth = _looks_authenticated(fn)
+        if not info.methods and fn.node is not None:
+            for dec in fn.node.decorator_list:  # DRF @api_view(["GET", "POST"])
+                if isinstance(dec, ast.Call) and dec.args and isinstance(dec.args[0], ast.List):
+                    info.methods = [str(e.value).upper() for e in dec.args[0].elts if isinstance(e, ast.Constant)]
+    return info
+
+
+def _detect_handler_kind(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | None:
     module = fn.module
     hs = spec.handlers
     node = fn.node
@@ -320,7 +366,8 @@ def _detect_function_handler(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | Non
                         path = str(kw.value.value)
             if path is None:
                 continue
-            info = HandlerInfo(kind=kind if kind != "generic" else "flask")
+            info = HandlerInfo(kind=kind if kind != "generic" else "flask", route=path or None,
+                               methods=_decorator_methods(node, dec.func.attr))
             for m in _PATH_PARAM_RE.finditer(path):
                 conv = m.group(1)
                 name = m.group(2) or m.group(3)

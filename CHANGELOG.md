@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Attack-surface inventory: every discovered entry point (HTTP route, OpenAPI operation, CLI) is stored per scan and
+  exposed through the API (migration `0002_entry_points`), with the findings reachable from each
+- Web: redesigned shell (brand, breadcrumbs, account menu with theme and shortcuts), dashboard and project pages,
+  data-flow graph view for findings
+
 ## 0.1.0 - 2026-10-12
 
 First release.

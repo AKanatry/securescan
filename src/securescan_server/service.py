@@ -104,6 +104,7 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
     scan.suppressed = int(payload.get("suppressed", 0))
     scan.stats = payload.get("stats", {})
     scan.diagnostics = payload.get("diagnostics", [])[:200]
+    scan.entry_points = payload.get("entry_points", [])[:2000]
     scan.risk_score = scoring.risk_score(weighted)
 
 
