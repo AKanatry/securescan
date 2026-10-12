@@ -102,7 +102,10 @@ numbers do not resurrect baselined findings.
 
 ## CI integration
 
-GitHub Actions with code-scanning upload:
+For pull requests use the GitHub Action ([github-action.md](github-action.md)): inline annotations, a job summary and a
+check that fails only for what the change introduces (`securescan ci --diff-base <ref>`).
+
+Plain CLI with code-scanning upload:
 
 ```yaml
 - uses: actions/checkout@v4

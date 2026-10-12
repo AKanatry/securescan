@@ -89,6 +89,35 @@ jobs:
           pip install pip-audit
           pip-audit --strict --progress-spinner off -r <(pip freeze --exclude-editable)
 
+  action:
+    name: GitHub Action (dogfood)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }  # the base commit is needed for diff-aware pull-request runs
+      - name: Judge this change with the action itself
+        uses: ./
+        with:
+          path: src
+          fail-on: medium
+      - name: The vulnerable corpus must fail the gate
+        id: corpus
+        uses: ./
+        continue-on-error: true
+        with:
+          path: benchmarks/corpus
+          diff: "false"
+          max-annotations: "1"  # keep this run's annotations short
+      - name: Assert the gate failed and reported findings
+        env:
+          OUTCOME: ${{ steps.corpus.outcome }}
+          FINDINGS: ${{ steps.corpus.outputs.findings }}
+          SARIF: ${{ steps.corpus.outputs.sarif }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$FINDINGS" -gt 0
+          test -s "$SARIF"
+
   web:
     name: Web (lint, types, unit tests, build)
     runs-on: ubuntu-latest

@@ -8,9 +8,10 @@ import sys
 from pathlib import Path
 
 from securescan import __version__
+from securescan.ci import DEFAULT_MAX_ANNOTATIONS, run_ci
 from securescan.config import Config, ConfigError
 from securescan.engine import Scanner
-from securescan.model import Confidence, Severity
+from securescan.model import Confidence, ScanResult, Severity
 from securescan.report.sarif import to_sarif
 from securescan.report.text import render_text
 from securescan.rules.catalog import all_rules, get_rule
@@ -27,6 +28,28 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("paths", nargs="+", help="files or directories to scan")
     s.add_argument("-f", "--format", choices=["text", "json", "sarif"], default="text")
     s.add_argument("-o", "--output", help="write the report to a file instead of stdout")
+    _add_scan_options(s)
+    s.add_argument("--write-baseline", help="write the current findings to a baseline file and exit 0")
+    s.add_argument("--no-trace", action="store_true", help="omit data-flow traces from the text report")
+
+    c = sub.add_parser("ci", help="scan for CI: GitHub annotations, a job summary and diff-aware gating")
+    c.add_argument("path", nargs="?", default=".", help="project directory to scan (default: .)")
+    c.add_argument("--diff-base", help="git ref/sha to compare against; only findings on changed lines are reported "
+                                       "and counted")
+    c.add_argument("--sarif-out", help="also write the full SARIF report (all findings) to this file")
+    c.add_argument("--max-annotations", type=int, default=DEFAULT_MAX_ANNOTATIONS,
+                   help="annotations per level (error/warning/notice); GitHub renders at most 10")
+    c.add_argument("--workspace", help="repository root (default: the current directory)")
+    _add_scan_options(c)
+
+    sub.add_parser("rules", help="list all rules")
+    e = sub.add_parser("explain", help="describe a rule")
+    e.add_argument("rule", help="rule id (SS001) or name (sql-injection)")
+    return p
+
+
+def _add_scan_options(s: argparse.ArgumentParser) -> None:
+    """Options shared by ``scan`` and ``ci``."""
     s.add_argument("-c", "--config", help="path to a .securescan.yml (default: discovered in the scan root)")
     s.add_argument("--min-severity", choices=[x.label for x in Severity])
     s.add_argument("--min-confidence", choices=[x.label for x in Confidence])
@@ -37,13 +60,36 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--rules", action="append", default=[], help="extra taint-rule YAML file (repeatable)")
     s.add_argument("--audit", action="store_true", help="include low-confidence, speculative findings")
     s.add_argument("--baseline", help="ignore findings recorded in this baseline file")
-    s.add_argument("--write-baseline", help="write the current findings to a baseline file and exit 0")
-    s.add_argument("--no-trace", action="store_true", help="omit data-flow traces from the text report")
 
-    sub.add_parser("rules", help="list all rules")
-    e = sub.add_parser("explain", help="describe a rule")
-    e.add_argument("rule", help="rule id (SS001) or name (sql-injection)")
-    return p
+
+def _scan(args: argparse.Namespace, paths: list[str]) -> ScanResult:
+    cfg = Config.load(args.config) if args.config else Config.discover(paths[0])
+    if args.min_severity:
+        cfg.min_severity = Severity.parse(args.min_severity)
+    if args.min_confidence:
+        cfg.min_confidence = Confidence.parse(args.min_confidence)
+    cfg.exclude += args.exclude
+    cfg.disable_rules |= set(args.disable)
+    cfg.custom_rules += args.rules
+    cfg.audit = cfg.audit or args.audit
+    if args.baseline:
+        cfg.baseline = args.baseline
+    return Scanner(cfg).scan_paths(paths)
+
+
+def cmd_ci(args: argparse.Namespace) -> int:
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"::error::scan path is not a directory: {args.path}")
+        return 2
+    try:
+        result = _scan(args, [args.path])
+    except (ConfigError, SpecError) as exc:
+        print(f"::error title=SecureScan configuration::{exc}")
+        return 2
+    return run_ci(result, scan_root=root, fail_on=Severity.parse(args.fail_on), diff_base=args.diff_base or None,
+                  workspace=Path(args.workspace) if args.workspace else None, per_level=args.max_annotations,
+                  sarif_out=args.sarif_out)
 
 
 def cmd_rules() -> int:
@@ -66,18 +112,7 @@ def cmd_explain(key: str) -> int:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     try:
-        cfg = Config.load(args.config) if args.config else Config.discover(args.paths[0])
-        if args.min_severity:
-            cfg.min_severity = Severity.parse(args.min_severity)
-        if args.min_confidence:
-            cfg.min_confidence = Confidence.parse(args.min_confidence)
-        cfg.exclude += args.exclude
-        cfg.disable_rules |= set(args.disable)
-        cfg.custom_rules += args.rules
-        cfg.audit = cfg.audit or args.audit
-        if args.baseline:
-            cfg.baseline = args.baseline
-        result = Scanner(cfg).scan_paths(args.paths)
+        result = _scan(args, args.paths)
     except (ConfigError, SpecError) as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
@@ -110,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_rules()
     if args.command == "explain":
         return cmd_explain(args.rule)
+    if args.command == "ci":
+        return cmd_ci(args)
     return cmd_scan(args)
 
 

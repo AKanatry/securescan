@@ -1,0 +1,128 @@
+name: SecureScan
+description: >-
+  Static security analysis for Python. Annotates pull requests with data-flow-aware findings, writes a job summary,
+  and fails the check only for problems the change introduces.
+author: SecureScan
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  path:
+    description: Directory to scan, relative to the repository root.
+    default: "."
+  fail-on:
+    description: Fail the step when a finding at or above this severity (info, low, medium, high, critical) is in scope.
+    default: high
+  diff:
+    description: >-
+      "auto" judges only the lines a pull request changes (needs the base commit; use actions/checkout with
+      fetch-depth: 0 for full reliability). "false" reports every finding in the project.
+    default: auto
+  min-severity:
+    description: Hide findings below this severity.
+    default: ""
+  min-confidence:
+    description: Hide findings below this confidence (low, medium, high).
+    default: ""
+  audit:
+    description: Include low-confidence, speculative findings.
+    default: "false"
+  config:
+    description: Path to a .securescan.yml (default - discovered in the scanned directory).
+    default: ""
+  baseline:
+    description: Baseline file of accepted findings to ignore.
+    default: ""
+  exclude:
+    description: Globs to exclude, one per line.
+    default: ""
+  disable:
+    description: Rule ids or names to disable, one per line.
+    default: ""
+  max-annotations:
+    description: Annotations per level (error, warning, notice). GitHub renders at most 10 per level and step.
+    default: "10"
+  upload-sarif:
+    description: >-
+      Upload the full report to code scanning. Needs `security-events: write`, and GitHub Advanced Security on
+      private repositories.
+    default: "false"
+  python-version:
+    description: Python used to run SecureScan (the scanned code is never executed).
+    default: "3.12"
+
+outputs:
+  findings:
+    description: Findings in scope (on changed lines when diff-aware, otherwise all).
+    value: ${{ steps.scan.outputs.findings }}
+  blocking:
+    description: Findings in scope at or above fail-on.
+    value: ${{ steps.scan.outputs.blocking }}
+  total:
+    description: Findings in the whole project.
+    value: ${{ steps.scan.outputs.total }}
+  pre-existing:
+    description: Findings the change does not touch (diff-aware runs only).
+    value: ${{ steps.scan.outputs.pre-existing }}
+  diff-aware:
+    description: "true when only the pull request's changes were judged."
+    value: ${{ steps.scan.outputs.diff-aware }}
+  sarif:
+    description: Path of the SARIF report.
+    value: ${{ steps.scan.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install SecureScan
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      # The engine ships in this repository, so the version always matches the ref the workflow pinned.
+      run: python -m pip install --disable-pip-version-check --quiet "$ACTION_PATH"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      # Inputs reach the shell only through the environment, never interpolated into the script.
+      env:
+        IN_PATH: ${{ inputs.path }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_DIFF: ${{ inputs.diff }}
+        IN_MIN_SEVERITY: ${{ inputs.min-severity }}
+        IN_MIN_CONFIDENCE: ${{ inputs.min-confidence }}
+        IN_AUDIT: ${{ inputs.audit }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_BASELINE: ${{ inputs.baseline }}
+        IN_EXCLUDE: ${{ inputs.exclude }}
+        IN_DISABLE: ${{ inputs.disable }}
+        IN_MAX_ANNOTATIONS: ${{ inputs.max-annotations }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        args=(ci "${IN_PATH:-.}" "--fail-on=${IN_FAIL_ON}" "--max-annotations=${IN_MAX_ANNOTATIONS}"
+              "--sarif-out=${RUNNER_TEMP}/securescan.sarif" "--workspace=${GITHUB_WORKSPACE}")
+        if [ -n "$IN_MIN_SEVERITY" ]; then args+=("--min-severity=${IN_MIN_SEVERITY}"); fi
+        if [ -n "$IN_MIN_CONFIDENCE" ]; then args+=("--min-confidence=${IN_MIN_CONFIDENCE}"); fi
+        if [ "$IN_AUDIT" = "true" ]; then args+=(--audit); fi
+        if [ -n "$IN_CONFIG" ]; then args+=("--config=${IN_CONFIG}"); fi
+        if [ -n "$IN_BASELINE" ]; then args+=("--baseline=${IN_BASELINE}"); fi
+        while IFS= read -r glob; do
+          if [ -n "$glob" ]; then args+=("--exclude=${glob}"); fi
+        done <<< "$IN_EXCLUDE"
+        while IFS= read -r rule; do
+          if [ -n "$rule" ]; then args+=("--disable=${rule}"); fi
+        done <<< "$IN_DISABLE"
+        if [ "$IN_DIFF" != "false" ] && [ -n "$BASE_SHA" ]; then args+=("--diff-base=${BASE_SHA}"); fi
+        securescan "${args[@]}"
+
+    - name: Upload SARIF to code scanning
+      if: ${{ !cancelled() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: securescan

@@ -31,6 +31,17 @@ Exit status is `1` when a finding at or above `--fail-on` exists, so it drops st
 suppressions (`# securescan: ignore[SS002]`), baselines (`--write-baseline` / `--baseline`) and a
 `.securescan.yml` are supported - see [docs/usage.md](docs/usage.md).
 
+### GitHub Action
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: OWNER/securescan@v0.1.0     # replace OWNER with the account hosting this repository
+```
+
+Annotates pull requests inline, writes a job summary, and fails the check only for findings on lines the change
+touches (including a new untrusted source that reaches an old sink). See [docs/github-action.md](docs/github-action.md).
+
 ### Platform (Docker)
 
 ```bash
@@ -98,7 +109,7 @@ tests/                   engine and server test suites
 benchmarks/              labeled corpus, benchmark runner, external-app evaluation
 migrations/              Alembic schema migrations
 docker/                  entrypoint, Prometheus/Grafana provisioning
-docs/                    architecture, analysis, API, security, operations, evaluation
+docs/                    architecture, analysis, API, GitHub Action, security, operations, evaluation
 ```
 
 ## Development

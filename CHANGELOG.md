@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- GitHub Action (`action.yml`) and `securescan ci`: inline pull-request annotations (capped per level, escaped per
+  GitHub's workflow-command rules), a Markdown job summary with links to the lines, step outputs, optional SARIF upload
+  and **diff-aware gating** - only findings whose location or data-flow trace touches a changed line count, so legacy
+  findings do not fail unrelated pull requests. Inputs never reach the shell by interpolation; the action's own script
+  is executed in tests
+- Fix: a non-string `min_severity` / `min_confidence` in `.securescan.yml` crashed with `AttributeError` instead of the
+  "configuration error" message
+
 - Attack-surface inventory: every discovered entry point (HTTP route, OpenAPI operation, CLI) is stored per scan and
   exposed through the API (migration `0002_entry_points`) and shown on the scan page with the findings reachable from each
 - Entry-point auth is evidence-based and tri-state: `required` with the evidence (`auth_via`: a decorator, an injected

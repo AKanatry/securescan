@@ -23,7 +23,7 @@ class Severity(IntEnum):
             return cls(value)
         try:
             return cls[value.strip().upper()]
-        except KeyError as exc:
+        except (KeyError, AttributeError) as exc:  # unknown name, or not a string at all
             raise ValueError(f"unknown severity: {value!r}") from exc
 
     @property
@@ -47,7 +47,7 @@ class Confidence(IntEnum):
             return cls(value)
         try:
             return cls[value.strip().upper()]
-        except KeyError as exc:
+        except (KeyError, AttributeError) as exc:
             raise ValueError(f"unknown confidence: {value!r}") from exc
 
     @property
