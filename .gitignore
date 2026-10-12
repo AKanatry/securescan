@@ -14,7 +14,7 @@ web/dist/
 *.db
 *.sqlite3
 .env
-data/
+/data/
 benchmarks/results/
 benchmarks/external/
 web/test-results/

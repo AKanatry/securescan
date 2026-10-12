@@ -1,0 +1,830 @@
+# SecureScan taint specification for Python.
+#
+# Name patterns (matched against import-resolved qualified names):
+#   a.b.c      exact name
+#   a.b.*      prefix  (a.b and everything below it)
+#   *.b.c      suffix  (any receiver; medium confidence because the receiver type is unknown)
+# `?` is the placeholder the engine uses for an unresolvable receiver, e.g. ?.execute
+
+sources:
+  # ---- remote (attacker-controlled over the network) --------------------------------------
+  - id: http.flask.request
+    kind: http
+    trust: remote
+    names:
+      - flask.request.args
+      - flask.request.form
+      - flask.request.values
+      - flask.request.cookies
+      - flask.request.headers
+      - flask.request.json
+      - flask.request.data
+      - flask.request.files
+      - flask.request.get_json
+      - flask.request.get_data
+      - flask.request.query_string
+      - flask.request.url
+      - flask.request.base_url
+      - flask.request.path
+      - flask.request.full_path
+      - flask.request.host
+      - flask.request.referrer
+      - flask.request.environ
+      - flask.request.stream
+      - flask.request.view_args
+      - werkzeug.wrappers.Request.args
+      - werkzeug.wrappers.Request.form
+      - werkzeug.wrappers.Request.values
+      - werkzeug.wrappers.Request.cookies
+      - werkzeug.wrappers.Request.headers
+      - werkzeug.wrappers.Request.data
+  - id: http.django.request
+    kind: http
+    trust: remote
+    names:
+      - django.http.HttpRequest.GET
+      - django.http.HttpRequest.POST
+      - django.http.HttpRequest.COOKIES
+      - django.http.HttpRequest.META
+      - django.http.HttpRequest.body
+      - django.http.HttpRequest.FILES
+      - django.http.HttpRequest.headers
+      - django.http.HttpRequest.path
+      - django.http.HttpRequest.path_info
+      - django.http.HttpRequest.get_full_path
+      - django.http.HttpRequest.get_host
+      - rest_framework.request.Request.data
+      - rest_framework.request.Request.query_params
+      - rest_framework.request.Request.GET
+      - rest_framework.request.Request.POST
+      - rest_framework.request.Request.COOKIES
+      - rest_framework.request.Request.META
+      - rest_framework.request.Request.body
+      - rest_framework.request.Request.headers
+  - id: http.starlette.request
+    kind: http
+    trust: remote
+    names:
+      - fastapi.Request.query_params
+      - fastapi.Request.path_params
+      - fastapi.Request.headers
+      - fastapi.Request.cookies
+      - fastapi.Request.json
+      - fastapi.Request.body
+      - fastapi.Request.form
+      - fastapi.Request.stream
+      - fastapi.Request.url
+      - starlette.requests.Request.query_params
+      - starlette.requests.Request.path_params
+      - starlette.requests.Request.headers
+      - starlette.requests.Request.cookies
+      - starlette.requests.Request.json
+      - starlette.requests.Request.body
+      - starlette.requests.Request.form
+      - starlette.requests.Request.stream
+      - starlette.requests.Request.url
+  - id: http.other
+    kind: http
+    trust: remote
+    names:
+      - bottle.request.query
+      - bottle.request.forms
+      - bottle.request.params
+      - bottle.request.json
+      - bottle.request.body
+      - bottle.request.cookies
+      - bottle.request.headers
+      - bottle.request.GET
+      - bottle.request.POST
+      - aiohttp.web.Request.query
+      - aiohttp.web.Request.match_info
+      - aiohttp.web.Request.post
+      - aiohttp.web.Request.json
+      - aiohttp.web.Request.text
+      - aiohttp.web.Request.read
+      - aiohttp.web.Request.headers
+      - aiohttp.web.Request.cookies
+      - "*.get_argument"
+      - "*.get_arguments"
+      - "*.get_query_argument"
+      - "*.get_body_argument"
+      - "*.get_cookie"
+      - "*.get_secure_cookie"
+      - cgi.FieldStorage
+  - id: network.socket
+    kind: network
+    trust: remote
+    names:
+      - socket.socket.recv
+      - socket.socket.recvfrom
+      - socket.socket.recv_into
+      - socket.socket.makefile
+      - asyncio.StreamReader.read
+      - asyncio.StreamReader.readline
+  # ---- local (CLI, environment) ------------------------------------------------------------
+  - id: cli.input
+    kind: cli
+    trust: local
+    names:
+      - input
+      - raw_input
+      - builtins.input
+      - sys.argv
+      - sys.stdin.read
+      - sys.stdin.readline
+      - sys.stdin.readlines
+      - fileinput.input
+      - argparse.ArgumentParser.parse_args
+      - argparse.ArgumentParser.parse_known_args
+      - getpass.getpass
+  - id: env.vars
+    kind: env
+    trust: local
+    names:
+      - os.environ
+      - os.getenv
+      - os.environb
+
+# Typed receivers: lets `cur = conn.cursor(); cur.execute(...)` resolve to dbapi.Cursor.execute.
+types:
+  sqlite3.connect: dbapi.Connection
+  psycopg2.connect: dbapi.Connection
+  psycopg.connect: dbapi.Connection
+  pymysql.connect: dbapi.Connection
+  MySQLdb.connect: dbapi.Connection
+  mysql.connector.connect: dbapi.Connection
+  pyodbc.connect: dbapi.Connection
+  cx_Oracle.connect: dbapi.Connection
+  oracledb.connect: dbapi.Connection
+  aiosqlite.connect: dbapi.Connection
+  dbapi.Connection.cursor: dbapi.Cursor
+  dbapi.Connection.execute: dbapi.Cursor
+  django.db.connection.cursor: dbapi.Cursor
+  socket.socket: socket.socket
+  socket.create_connection: socket.socket
+  requests.Session: requests.Session
+  requests.session: requests.Session
+  httpx.Client: httpx.Client
+  httpx.AsyncClient: httpx.Client
+  pathlib.Path: pathlib.Path
+  pathlib.PurePath: pathlib.Path
+  pathlib.Path.joinpath: pathlib.Path
+  pathlib.Path.resolve: pathlib.Path
+  pathlib.Path.with_name: pathlib.Path
+  pathlib.Path.parent: pathlib.Path
+  jinja2.Environment: jinja2.Environment
+  tarfile.open: tarfile.TarFile
+  tarfile.TarFile: tarfile.TarFile
+  zipfile.ZipFile: zipfile.ZipFile
+  subprocess.Popen: subprocess.Popen
+  argparse.ArgumentParser: argparse.ArgumentParser
+  flask.Flask: flask.Flask
+  io.StringIO: io.StringIO
+  io.BytesIO: io.StringIO
+  sqlalchemy.select: sqlalchemy.Statement
+  sqlalchemy.insert: sqlalchemy.Statement
+  sqlalchemy.update: sqlalchemy.Statement
+  sqlalchemy.delete: sqlalchemy.Statement
+  sqlalchemy.sql.select: sqlalchemy.Statement
+  flask.request.files[]: werkzeug.datastructures.FileStorage
+  flask.request.files.get: werkzeug.datastructures.FileStorage
+  werkzeug.wrappers.Request.files[]: werkzeug.datastructures.FileStorage
+
+# Calls whose result never carries taint.
+neutral:
+  - len
+  - isinstance
+  - issubclass
+  - callable
+  - id
+  - type
+  - hasattr
+  - print
+  - logging.*
+  - time.*
+
+# Calls that carry their input through *as data* (string/collection transformations). Results of any other
+# unmodelled call are tagged "@opaque": still tainted for injection sinks, but not treated as reflected input.
+propagators:
+  - str
+  - bytes
+  - bytearray
+  - list
+  - tuple
+  - dict
+  - set
+  - frozenset
+  - sorted
+  - reversed
+  - enumerate
+  - zip
+  - map
+  - filter
+  - repr
+  - format
+  - ascii
+  - chr
+  - iter
+  - next
+  - min
+  - max
+  - sum
+  - copy.*
+  - os.path.*
+  - posixpath.*
+  - ntpath.*
+  - pathlib.*
+  - urllib.parse.*
+  - json.*
+  - base64.*
+  - binascii.*
+  - codecs.*
+  - html.unescape
+  - re.sub
+  - re.subn
+  - re.split
+  - re.findall
+  - textwrap.*
+  - string.*
+  - shlex.split
+  - shlex.join
+  - itertools.*
+  - functools.reduce
+  - markdown.markdown
+  - markdown2.markdown
+  - ujson.*
+  - orjson.*
+  - simplejson.*
+
+propagator_methods:
+  - join
+  - format
+  - format_map
+  - replace
+  - strip
+  - lstrip
+  - rstrip
+  - lower
+  - upper
+  - title
+  - capitalize
+  - swapcase
+  - casefold
+  - encode
+  - decode
+  - split
+  - rsplit
+  - splitlines
+  - partition
+  - rpartition
+  - ljust
+  - rjust
+  - center
+  - zfill
+  - expandtabs
+  - translate
+  - removeprefix
+  - removesuffix
+  - get
+  - getlist
+  - getfirst
+  - getone
+  - getall
+  - items
+  - keys
+  - values
+  - copy
+  - pop
+  - setdefault
+  - to_dict
+  - read
+  - readline
+  - readlines
+  - getvalue
+  - get_json
+  - get_data
+  - json
+  - group
+  - groups
+  - groupdict
+  - append
+  - extend
+  - add
+  - update
+  - insert
+
+# SQLAlchemy-style statement builders: once a statement was built by a sanitising constructor (select(), insert()...),
+# every argument of a chained builder call is a bound parameter and cannot alter the statement text.
+query_builder_methods:
+  - where
+  - filter
+  - filter_by
+  - order_by
+  - group_by
+  - having
+  - join
+  - outerjoin
+  - limit
+  - offset
+  - values
+  - select_from
+  - distinct
+  - options
+  - with_for_update
+
+# Methods whose result is a bool/int derived from the receiver and cannot carry an injection payload.
+neutral_methods:
+  - isdigit
+  - isalpha
+  - isalnum
+  - isnumeric
+  - isdecimal
+  - isidentifier
+  - isspace
+  - islower
+  - isupper
+  - isascii
+  - startswith
+  - endswith
+  - find
+  - rfind
+  - index
+  - rindex
+  - count
+  - is_file
+  - is_dir
+  - exists
+
+# Methods that fold their arguments into the receiver (container / buffer mutation).
+mutators:
+  - append
+  - extend
+  - add
+  - update
+  - insert
+  - setdefault
+  - appendleft
+  - extendleft
+  - write
+  - writelines
+  - push
+
+sanitizers:
+  # type conversions that cannot carry an injection payload
+  - classes: ["*"]
+    names:
+      - int
+      - float
+      - bool
+      - complex
+      - ord
+      - hash
+      - round
+      - abs
+      - uuid.UUID
+      - uuid.uuid4
+      - decimal.Decimal
+      - ipaddress.ip_address
+      - ipaddress.ip_network
+      - ipaddress.IPv4Address
+      - ipaddress.IPv6Address
+      - datetime.datetime.strptime
+      - datetime.date.fromisoformat
+      - datetime.datetime.fromisoformat
+      - math.*
+      - hashlib.*
+      - hmac.new
+      - hmac.digest
+      - secrets.token_hex
+      - secrets.token_urlsafe
+  - classes: [xss]
+    names:
+      - html.escape
+      - cgi.escape
+      - markupsafe.escape
+      - flask.escape
+      - jinja2.escape
+      - django.utils.html.escape
+      - django.utils.html.conditional_escape
+      - bleach.clean
+      - flask.jsonify
+      - flask.render_template
+      - django.shortcuts.render
+      - fastapi.responses.JSONResponse
+      - starlette.responses.JSONResponse
+      - django.http.JsonResponse
+  - classes: [xss, sql-injection, command-injection, ssti, code-injection]
+    names:
+      - urllib.parse.quote
+      - urllib.parse.quote_plus
+      - urllib.parse.urlencode
+  - classes: [path-traversal, command-injection, sql-injection, xss, ssti, code-injection]
+    names:
+      - werkzeug.utils.secure_filename
+  - classes: ["@normalized"]
+    names:
+      - os.path.realpath
+      - os.path.abspath
+      - os.path.normpath
+      - pathlib.Path.resolve
+      - "*.resolve"
+  - classes: [command-injection]
+    names:
+      - shlex.quote
+      - pipes.quote
+  - classes: [path-traversal]
+    names:
+      - os.path.basename
+      - pathlib.Path.name
+  - classes: [sql-injection]
+    names:
+      - sqlalchemy.*
+      - psycopg2.sql.Identifier
+      - psycopg2.sql.Literal
+      - psycopg2.sql.Placeholder
+      - django.db.models.*
+      - "*.bindparams"
+      - "*.params"
+      - "*.bindparam"
+  - classes: [redos]
+    names:
+      - re.escape
+  - classes: [code-injection]
+    names:
+      - ast.literal_eval
+      - json.loads
+
+sinks:
+  # ---- SQL injection ----------------------------------------------------------------------
+  - vuln: sql-injection
+    names:
+      - dbapi.Cursor.execute
+      - dbapi.Cursor.executemany
+      - dbapi.Cursor.executescript
+      - dbapi.Connection.execute
+      - dbapi.Connection.executemany
+      - dbapi.Connection.executescript
+      - sqlalchemy.text
+      - sqlalchemy.sql.text
+      - sqlalchemy.sql.expression.text
+      - sqlalchemy.literal_column
+      - django.db.models.expressions.RawSQL
+      - django.db.models.RawSQL
+      - pandas.read_sql
+      - pandas.read_sql_query
+    args: [0]
+    kwargs: [sql, query, statement]
+  - vuln: sql-injection
+    names: ["*.execute", "*.executemany", "*.executescript", "*.objects.raw"]
+    args: [0]
+    kwargs: [sql, query, statement]
+    confidence: medium
+  - vuln: sql-injection
+    names: ["*.extra"]
+    kwargs: [where, select, tables, order_by]
+    confidence: medium
+  # ---- OS command injection ---------------------------------------------------------------
+  - vuln: command-injection
+    names:
+      - os.system
+      - os.popen
+      - os.popen2
+      - os.popen3
+      - os.execl
+      - os.execle
+      - os.execlp
+      - os.execlpe
+      - os.execv
+      - os.execve
+      - os.execvp
+      - os.execvpe
+      - subprocess.getoutput
+      - subprocess.getstatusoutput
+      - commands.getoutput
+      - commands.getstatusoutput
+      - pty.spawn
+      - asyncio.create_subprocess_shell
+      - asyncio.subprocess.create_subprocess_shell
+    args: [0]
+  - vuln: command-injection
+    names:
+      - subprocess.run
+      - subprocess.call
+      - subprocess.check_call
+      - subprocess.check_output
+      - subprocess.Popen
+    args: [0]
+    kwargs: [args]
+    when: shell_true
+  - vuln: command-injection
+    names: ["*.exec_command"]
+    args: [0]
+    confidence: medium
+  # ---- code injection ---------------------------------------------------------------------
+  - vuln: code-injection
+    names:
+      - eval
+      - exec
+      - execfile
+      - builtins.eval
+      - builtins.exec
+      - __import__
+      - importlib.import_module
+      - runpy.run_path
+      - runpy.run_module
+      - pandas.eval
+    args: [0]
+  # ---- path traversal ---------------------------------------------------------------------
+  - vuln: path-traversal
+    names:
+      - open
+      - io.open
+      - builtins.open
+      - codecs.open
+      - gzip.open
+      - bz2.open
+      - lzma.open
+      - tarfile.open
+      - zipfile.ZipFile
+      - fileinput.input
+      - os.open
+      - os.remove
+      - os.unlink
+      - os.rmdir
+      - os.removedirs
+      - os.mkdir
+      - os.makedirs
+      - os.listdir
+      - os.scandir
+      - os.walk
+      - os.chmod
+      - os.chown
+      - os.stat
+      - os.lstat
+      - os.readlink
+      - os.truncate
+      - os.startfile
+      - flask.send_file
+      - flask.helpers.send_file
+      - flask.send_from_directory
+      - flask.helpers.send_from_directory
+      - werkzeug.utils.send_file
+      - django.http.FileResponse
+      - fastapi.responses.FileResponse
+      - starlette.responses.FileResponse
+      - PIL.Image.open
+      - cv2.imread
+      - pandas.read_csv
+      - pandas.read_excel
+      - pandas.read_json
+      - pandas.read_parquet
+      - numpy.loadtxt
+      - numpy.genfromtxt
+    args: [0]
+    kwargs: [path, filename, file]
+  - vuln: path-traversal
+    names:
+      - zipfile.ZipFile.write
+      - tarfile.TarFile.add
+    args: [0]
+  - vuln: path-traversal
+    names:
+      - os.rename
+      - os.replace
+      - os.symlink
+      - os.link
+      - shutil.copy
+      - shutil.copy2
+      - shutil.copyfile
+      - shutil.copytree
+      - shutil.move
+      - shutil.rmtree
+      - shutil.make_archive
+    args: [0, 1]
+  - vuln: path-traversal
+    names:
+      - pathlib.Path.open
+      - pathlib.Path.read_text
+      - pathlib.Path.read_bytes
+      - pathlib.Path.write_text
+      - pathlib.Path.write_bytes
+      - pathlib.Path.unlink
+      - pathlib.Path.rmdir
+      - pathlib.Path.mkdir
+      - pathlib.Path.rename
+      - pathlib.Path.touch
+      - pathlib.Path.iterdir
+    receiver: true
+    args: [0]
+  - vuln: path-traversal
+    names:
+      - werkzeug.datastructures.FileStorage.save
+    args: [0]
+    kwargs: [dst]
+  # ---- SSRF -------------------------------------------------------------------------------
+  - vuln: ssrf
+    names:
+      - requests.get
+      - requests.post
+      - requests.put
+      - requests.delete
+      - requests.head
+      - requests.patch
+      - requests.options
+      - requests.Session.get
+      - requests.Session.post
+      - requests.Session.put
+      - requests.Session.delete
+      - requests.Session.head
+      - requests.Session.patch
+      - httpx.get
+      - httpx.post
+      - httpx.put
+      - httpx.delete
+      - httpx.head
+      - httpx.patch
+      - httpx.stream
+      - httpx.Client.get
+      - httpx.Client.post
+      - httpx.Client.put
+      - httpx.Client.delete
+      - httpx.Client.head
+      - httpx.Client.patch
+      - httpx.Client.stream
+      - urllib.request.urlopen
+      - urllib.request.urlretrieve
+      - urllib.request.Request
+      - urllib2.urlopen
+      - urllib3.request
+      - http.client.HTTPConnection
+      - http.client.HTTPSConnection
+      - socket.create_connection
+      - socket.socket.connect
+      - ftplib.FTP
+      - smtplib.SMTP
+      - aiohttp.request
+    args: [0]
+    kwargs: [url, host]
+  - vuln: ssrf
+    names:
+      - requests.request
+      - requests.Session.request
+      - httpx.request
+      - httpx.Client.request
+      - urllib3.PoolManager.request
+      - aiohttp.ClientSession.request
+    args: [1]
+    kwargs: [url]
+  - vuln: ssrf
+    names: ["aiohttp.ClientSession.get", "aiohttp.ClientSession.post", "aiohttp.ClientSession.put", "aiohttp.ClientSession.delete"]
+    args: [0]
+    kwargs: [url]
+  # ---- XSS --------------------------------------------------------------------------------
+  - vuln: xss
+    names:
+      - flask.Markup
+      - markupsafe.Markup
+      - django.utils.safestring.mark_safe
+      - django.utils.html.mark_safe
+      - django.http.HttpResponse
+      - django.http.HttpResponseBadRequest
+      - django.http.HttpResponseNotFound
+      - django.http.HttpResponseForbidden
+      - fastapi.responses.HTMLResponse
+      - starlette.responses.HTMLResponse
+      - flask.make_response
+    args: [0]
+    kwargs: [content]
+  # ---- SSTI -------------------------------------------------------------------------------
+  - vuln: ssti
+    names:
+      - flask.render_template_string
+      - jinja2.Template
+      - jinja2.Environment.from_string
+      - mako.template.Template
+      - tornado.template.Template
+      - django.template.Template
+    args: [0]
+    kwargs: [source, template_string]
+  # ---- unsafe deserialization ---------------------------------------------------------------
+  - vuln: unsafe-deserialization
+    names:
+      - pickle.loads
+      - pickle.load
+      - pickle.Unpickler
+      - cPickle.loads
+      - cPickle.load
+      - _pickle.loads
+      - _pickle.load
+      - marshal.loads
+      - marshal.load
+      - shelve.open
+      - dill.loads
+      - dill.load
+      - cloudpickle.loads
+      - cloudpickle.load
+      - jsonpickle.decode
+      - jsonpickle.loads
+      - pandas.read_pickle
+      - joblib.load
+      - torch.load
+      - yaml.unsafe_load
+      - yaml.unsafe_load_all
+    args: [0]
+    kwargs: [data, stream, filename, f]
+  - vuln: unsafe-deserialization
+    names: [yaml.load, yaml.load_all]
+    args: [0]
+    kwargs: [stream]
+    when: yaml_unsafe
+  - vuln: unsafe-deserialization
+    names: [numpy.load]
+    args: [0]
+    when: allow_pickle
+  # ---- open redirect ----------------------------------------------------------------------
+  - vuln: open-redirect
+    names:
+      - flask.redirect
+      - django.shortcuts.redirect
+      - django.http.HttpResponseRedirect
+      - django.http.HttpResponsePermanentRedirect
+      - fastapi.responses.RedirectResponse
+      - starlette.responses.RedirectResponse
+      - bottle.redirect
+    args: [0]
+    kwargs: [location, url, redirect_to]
+  - vuln: open-redirect
+    names: ["*.redirect"]
+    args: [0]
+    confidence: medium
+  # ---- XML entity processing ----------------------------------------------------------------
+  - vuln: xxe
+    names:
+      - lxml.etree.parse
+      - lxml.etree.fromstring
+      - lxml.etree.XML
+      - lxml.etree.iterparse
+      - lxml.etree.XMLParser
+      - lxml.objectify.fromstring
+      - lxml.objectify.parse
+      - xml.sax.parse
+      - xml.sax.parseString
+      - xml.dom.minidom.parse
+      - xml.dom.minidom.parseString
+      - xml.dom.pulldom.parse
+      - xml.dom.pulldom.parseString
+      - xml.etree.ElementTree.parse
+      - xml.etree.ElementTree.fromstring
+      - xml.etree.ElementTree.XML
+      - xml.etree.ElementTree.iterparse
+      - xml.etree.cElementTree.parse
+      - xml.etree.cElementTree.fromstring
+      - xmlrpc.client.loads
+    args: [0]
+    kwargs: [source, text, xml]
+    confidence: medium
+  # ---- ReDoS ------------------------------------------------------------------------------
+  - vuln: redos
+    names:
+      - re.compile
+      - re.match
+      - re.search
+      - re.fullmatch
+      - re.findall
+      - re.finditer
+      - re.sub
+      - re.subn
+      - re.split
+    args: [0]
+    kwargs: [pattern]
+
+# Decorator / base-class conventions that mark a function as an HTTP entry point.
+handlers:
+  route_decorator_attrs: [route, get, post, put, delete, patch, head, options, api_route, websocket]
+  decorators:
+    - rest_framework.decorators.api_view
+    - django.views.decorators.http.require_http_methods
+    - django.views.decorators.http.require_GET
+    - django.views.decorators.http.require_POST
+    - django.views.decorators.csrf.csrf_exempt
+    - django.contrib.auth.decorators.login_required
+  base_classes:
+    - flask.views.MethodView
+    - flask_restful.Resource
+    - flask_restx.Resource
+    - django.views.View
+    - django.views.generic.View
+    - rest_framework.views.APIView
+    - rest_framework.viewsets.ViewSet
+    - rest_framework.viewsets.ModelViewSet
+    - rest_framework.viewsets.GenericViewSet
+    - tornado.web.RequestHandler
+    - aiohttp.web.View
+  method_names: [get, post, put, delete, patch, head, options, list, create, retrieve, update, partial_update, destroy]
+  safe_annotations: [int, float, bool, UUID, uuid.UUID, datetime, date, Decimal, decimal.Decimal, Enum, bytes]
+  request_annotations:
+    flask: [flask.Request]
+    django: [django.http.HttpRequest, django.http.request.HttpRequest]
+    starlette: [fastapi.Request, starlette.requests.Request]
+    rest_framework: [rest_framework.request.Request]
+    aiohttp: [aiohttp.web.Request]
