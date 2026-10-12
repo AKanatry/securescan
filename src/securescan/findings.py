@@ -127,7 +127,9 @@ def postprocess(findings: list[Finding]) -> list[Finding]:
     # same rule + same location -> keep the first
     unique: dict[tuple, Finding] = {}
     for f in findings:
-        key = (f.rule_id, f.location.file, f.location.line, f.location.col)
+        # secrets are identified per line (a name-based and a value-based detector may both fire on one assignment)
+        col = 0 if f.category == "secret" else f.location.col
+        key = (f.rule_id, f.location.file, f.location.line, col)
         cur = unique.get(key)
         if cur is None or (f.category == "taint" and cur.category != "taint"):
             unique[key] = f

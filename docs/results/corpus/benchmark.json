@@ -1,0 +1,1013 @@
+{
+  "truth": 111,
+  "securescan": {
+    "per_rule": {
+      "SS001": {
+        "tp": 19,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS002": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS003": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS004": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS005": {
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS006": {
+        "tp": 7,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS007": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS008": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS009": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS010": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS011": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS020": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS021": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS022": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS023": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS024": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS025": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS028": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS029": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS030": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS031": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS032": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS033": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS034": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS040": {
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS041": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS042": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "overall": {
+      "tp": 111,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "false_positives": [],
+    "false_negatives": [],
+    "meta": {
+      "seconds": 0.263,
+      "loc": 1277,
+      "diagnostics": []
+    }
+  },
+  "bandit": {
+    "per_rule": {
+      "SS001": {
+        "tp": 17,
+        "fp": 10,
+        "fn": 2,
+        "precision": 0.63,
+        "recall": 0.895,
+        "f1": 0.739
+      },
+      "SS002": {
+        "tp": 11,
+        "fp": 19,
+        "fn": 0,
+        "precision": 0.367,
+        "recall": 1.0,
+        "f1": 0.537
+      },
+      "SS003": {
+        "tp": 0,
+        "fp": 2,
+        "fn": 5,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS004": {
+        "tp": 0,
+        "fp": 2,
+        "fn": 11,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS005": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 8,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS006": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 6,
+        "precision": 1.0,
+        "recall": 0.143,
+        "f1": 0.25
+      },
+      "SS007": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 4,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS008": {
+        "tp": 3,
+        "fp": 2,
+        "fn": 2,
+        "precision": 0.6,
+        "recall": 0.6,
+        "f1": 0.6
+      },
+      "SS009": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS010": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS011": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS020": {
+        "tp": 3,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.857
+      },
+      "SS021": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.667
+      },
+      "SS022": {
+        "tp": 3,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.857
+      },
+      "SS023": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 2,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.667
+      },
+      "SS024": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS025": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS028": {
+        "tp": 1,
+        "fp": 5,
+        "fn": 0,
+        "precision": 0.167,
+        "recall": 1.0,
+        "f1": 0.286
+      },
+      "SS029": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS030": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS031": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS032": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS033": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS034": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS040": {
+        "tp": 6,
+        "fp": 7,
+        "fn": 2,
+        "precision": 0.462,
+        "recall": 0.75,
+        "f1": 0.571
+      },
+      "SS041": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "SS042": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 2,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.667
+      }
+    },
+    "overall": {
+      "tp": 52,
+      "fp": 49,
+      "fn": 59,
+      "precision": 0.515,
+      "recall": 0.468,
+      "f1": 0.491
+    },
+    "false_positives": [
+      [
+        "cmdi_code.py",
+        5,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        92,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        97,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        103,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        122,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        135,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        141,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        150,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        158,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        165,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        176,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        185,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        193,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        203,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        208,
+        "SS002"
+      ],
+      [
+        "cmdi_code.py",
+        213,
+        "SS028"
+      ],
+      [
+        "cmdi_code.py",
+        224,
+        "SS002"
+      ],
+      [
+        "crypto_config.py",
+        8,
+        "SS002"
+      ],
+      [
+        "crypto_config.py",
+        16,
+        "SS020"
+      ],
+      [
+        "crypto_config.py",
+        85,
+        "SS022"
+      ],
+      [
+        "crypto_config.py",
+        133,
+        "SS003"
+      ],
+      [
+        "crypto_config.py",
+        199,
+        "SS028"
+      ],
+      [
+        "crypto_config.py",
+        204,
+        "SS028"
+      ],
+      [
+        "crypto_config.py",
+        209,
+        "SS004"
+      ],
+      [
+        "crypto_config.py",
+        209,
+        "SS028"
+      ],
+      [
+        "crypto_config.py",
+        217,
+        "SS002"
+      ],
+      [
+        "crypto_config.py",
+        221,
+        "SS002"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        63,
+        "SS028"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        171,
+        "SS004"
+      ],
+      [
+        "secrets_cases.py",
+        42,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        43,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        44,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        45,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        46,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        47,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        51,
+        "SS040"
+      ],
+      [
+        "sqli.py",
+        44,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        58,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        206,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        214,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        224,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        234,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        260,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        275,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        284,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        296,
+        "SS001"
+      ],
+      [
+        "xss_ssti_deser.py",
+        4,
+        "SS008"
+      ],
+      [
+        "xss_ssti_deser.py",
+        116,
+        "SS003"
+      ],
+      [
+        "xss_ssti_deser.py",
+        175,
+        "SS008"
+      ]
+    ],
+    "false_negatives": [
+      [
+        "cmdi_code.py",
+        92,
+        "SS003"
+      ],
+      [
+        "cmdi_code.py",
+        97,
+        "SS003"
+      ],
+      [
+        "cmdi_code.py",
+        103,
+        "SS003"
+      ],
+      [
+        "cmdi_code.py",
+        111,
+        "SS003"
+      ],
+      [
+        "cmdi_code.py",
+        122,
+        "SS003"
+      ],
+      [
+        "crypto_config.py",
+        57,
+        "SS021"
+      ],
+      [
+        "crypto_config.py",
+        105,
+        "SS023"
+      ],
+      [
+        "crypto_config.py",
+        111,
+        "SS023"
+      ],
+      [
+        "crypto_config.py",
+        116,
+        "SS030"
+      ],
+      [
+        "crypto_config.py",
+        133,
+        "SS024"
+      ],
+      [
+        "crypto_config.py",
+        137,
+        "SS033"
+      ],
+      [
+        "crypto_config.py",
+        146,
+        "SS034"
+      ],
+      [
+        "crypto_config.py",
+        174,
+        "SS025"
+      ],
+      [
+        "crypto_config.py",
+        178,
+        "SS025"
+      ],
+      [
+        "crypto_config.py",
+        186,
+        "SS029"
+      ],
+      [
+        "crypto_config.py",
+        190,
+        "SS029"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        23,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        30,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        35,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        40,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        45,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        51,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        57,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        63,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        68,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        79,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        87,
+        "SS004"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        153,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        158,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        164,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        171,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        176,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        182,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        186,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        196,
+        "SS005"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        228,
+        "SS009"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        233,
+        "SS009"
+      ],
+      [
+        "path_ssrf_redirect.py",
+        238,
+        "SS009"
+      ],
+      [
+        "secrets_cases.py",
+        8,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        10,
+        "SS042"
+      ],
+      [
+        "secrets_cases.py",
+        13,
+        "SS042"
+      ],
+      [
+        "secrets_cases.py",
+        14,
+        "SS040"
+      ],
+      [
+        "secrets_cases.py",
+        16,
+        "SS041"
+      ],
+      [
+        "sqli.py",
+        46,
+        "SS001"
+      ],
+      [
+        "sqli.py",
+        64,
+        "SS001"
+      ],
+      [
+        "xss_ssti_deser.py",
+        19,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        25,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        35,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        40,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        45,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        54,
+        "SS006"
+      ],
+      [
+        "xss_ssti_deser.py",
+        101,
+        "SS007"
+      ],
+      [
+        "xss_ssti_deser.py",
+        106,
+        "SS007"
+      ],
+      [
+        "xss_ssti_deser.py",
+        111,
+        "SS007"
+      ],
+      [
+        "xss_ssti_deser.py",
+        117,
+        "SS007"
+      ],
+      [
+        "xss_ssti_deser.py",
+        138,
+        "SS008"
+      ],
+      [
+        "xss_ssti_deser.py",
+        143,
+        "SS008"
+      ],
+      [
+        "xss_ssti_deser.py",
+        181,
+        "SS010"
+      ],
+      [
+        "xss_ssti_deser.py",
+        191,
+        "SS011"
+      ]
+    ],
+    "meta": {
+      "seconds": 1.145
+    }
+  }
+}

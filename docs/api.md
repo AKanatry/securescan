@@ -1,0 +1,80 @@
+# REST API
+
+Base path `/api`. The machine-readable contract is [`openapi.json`](openapi.json) (also served at `/api/docs` outside
+production). All bodies are JSON except the scan upload (`multipart/form-data`) and exports.
+
+## Conventions
+
+* **Auth**: `Authorization: Bearer <access token>`. Obtain it from `/auth/login` or `/auth/register`; renew it with
+  `/auth/refresh` (httpOnly cookie + `X-Requested-With: securescan`).
+* **Errors** always look like
+
+  ```json
+  {"error": {"code": "validation_error", "message": "request validation failed", "request_id": "…",
+             "fields": [{"field": "email", "message": "invalid e-mail address"}]}}
+  ```
+
+  `code` ∈ `unauthorized, forbidden, not_found, conflict, payload_too_large, unprocessable, validation_error,
+  rate_limited, unavailable, internal_error`. Submitted values are never echoed back in validation errors.
+* **Ownership**: resources of other users are indistinguishable from missing ones (`404`). Admins can see all projects.
+* **Correlation**: every response carries `X-Request-ID` (a valid client-supplied one is honoured).
+* **Rate limits**: auth endpoints (per client IP + e-mail), playground (30/min), AI (20/min), verify (10/min). `429`
+  responses include `Retry-After`.
+* **Pagination**: `limit` (≤ 200) and `offset`; list responses are `{items, total, limit, offset}`.
+
+## Endpoints
+
+| Method & path | Purpose |
+|---|---|
+| `POST /auth/register` | create an account (the very first account becomes admin); returns a token pair |
+| `POST /auth/login` | sign in |
+| `POST /auth/refresh` | rotate the refresh cookie, return a new access token |
+| `POST /auth/logout` | revoke the refresh token |
+| `GET /auth/me` | current user |
+| `GET /projects` · `POST /projects` | list (with latest scan, grade, active counts) · create |
+| `GET/PATCH/DELETE /projects/{id}` | read · update (name, description, AI opt-in, scan settings) · delete with all data |
+| `GET /projects/{id}/scans` | scan history |
+| `POST /projects/{id}/scans` | upload a ZIP (`file`, optional `label`, `audit`) → `202` + scan in `queued` state |
+| `GET /projects/{id}/fixed` | findings that disappeared, with first-seen/fixed timestamps |
+| `GET /scans/{id}` | status, stats, severity counts, grade, new/fixed deltas, diagnostics |
+| `POST /scans/{id}/cancel` · `DELETE /scans/{id}` | cancel a running scan · delete a finished one |
+| `GET /scans/{id}/findings` | filter & search: `severity[]`, `status[]`, `rule[]`, `category`, `file`, `q`, `new_only`, `sort=priority\|severity\|file\|rule` |
+| `GET /scans/{id}/files` | files with active findings and counts (file tree) |
+| `GET /scans/{id}/source?path=` | source of a scanned file with finding annotations (path-validated) |
+| `GET /scans/{id}/export?format=sarif\|json\|csv` | download results (CSV cells are formula-injection safe) |
+| `GET /findings/{id}` | full detail: trace, priority factors, triage history, AI explanation |
+| `POST /findings/{id}/triage` | `{status: open\|confirmed\|false_positive\|accepted_risk\|fixed, note}` |
+| `POST /findings/{id}/explain` | AI explanation + suggested fix (cached; `{"regenerate": true}` to refresh) |
+| `POST /findings/{id}/verify-fix` | apply the suggested fix in memory and re-scan the project |
+| `GET /rules`, `GET /rules/{id\|name}` | rule catalogue |
+| `POST /playground/scan` | scan a snippet without persisting anything |
+| `GET /dashboard` | aggregate posture across the user's projects |
+| `GET /healthz`, `GET /readyz`, `GET /metrics` | liveness, readiness (checks the DB), Prometheus metrics (optional bearer token) |
+
+## Upload limits
+
+| Limit | Default | Setting |
+|---|---|---|
+| Archive size | 25 MB | `SECURESCAN_MAX_UPLOAD_MB` |
+| Extracted size | 200 MB | `SECURESCAN_MAX_EXTRACTED_MB` |
+| Analysable files | 10 000 | `SECURESCAN_MAX_ARCHIVE_FILES` |
+| Scan wall-clock | 300 s | `SECURESCAN_SCAN_TIMEOUT_SECONDS` |
+
+Only `.py` files and OpenAPI/Swagger specs are extracted; everything else in the archive is ignored.
+
+## Example
+
+```bash
+TOKEN=$(curl -s localhost:8000/api/auth/login -H 'Content-Type: application/json' \
+        -d '{"email":"me@example.com","password":"…"}' | jq -r .access_token)
+
+PID=$(curl -s localhost:8000/api/projects -H "Authorization: Bearer $TOKEN" \
+        -H 'Content-Type: application/json' -d '{"name":"payments"}' | jq -r .id)
+
+SCAN=$(curl -s localhost:8000/api/projects/$PID/scans -H "Authorization: Bearer $TOKEN" \
+        -F file=@repo.zip -F label=main | jq -r .id)
+
+# poll until status == completed, then download SARIF
+curl -s localhost:8000/api/scans/$SCAN -H "Authorization: Bearer $TOKEN" | jq .status
+curl -sOJ "localhost:8000/api/scans/$SCAN/export?format=sarif" -H "Authorization: Bearer $TOKEN"
+```

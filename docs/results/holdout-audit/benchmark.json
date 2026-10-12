@@ -1,0 +1,309 @@
+{
+  "truth": 54,
+  "securescan": {
+    "per_rule": {
+      "SS001": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS002": {
+        "tp": 12,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.8,
+        "f1": 0.889
+      },
+      "SS004": {
+        "tp": 7,
+        "fp": 7,
+        "fn": 0,
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.667
+      },
+      "SS005": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS006": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS007": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS008": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS009": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS010": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS020": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS021": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS022": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS023": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS024": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS025": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS026": {
+        "tp": 0,
+        "fp": 6,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": 1.0,
+        "f1": 0.0
+      },
+      "SS027": {
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": 1.0,
+        "f1": 0.0
+      },
+      "SS028": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS029": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS031": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS033": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS034": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS035": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS040": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS042": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "overall": {
+      "tp": 51,
+      "fp": 14,
+      "fn": 3,
+      "precision": 0.785,
+      "recall": 0.944,
+      "f1": 0.857
+    },
+    "false_positives": [
+      [
+        "data_pipeline.py",
+        28,
+        "SS004"
+      ],
+      [
+        "data_pipeline.py",
+        45,
+        "SS027"
+      ],
+      [
+        "data_pipeline.py",
+        68,
+        "SS004"
+      ],
+      [
+        "data_pipeline.py",
+        72,
+        "SS004"
+      ],
+      [
+        "data_pipeline.py",
+        77,
+        "SS004"
+      ],
+      [
+        "data_pipeline.py",
+        99,
+        "SS004"
+      ],
+      [
+        "file_service.py",
+        33,
+        "SS004"
+      ],
+      [
+        "hard_cases.py",
+        88,
+        "SS026"
+      ],
+      [
+        "hard_cases.py",
+        101,
+        "SS026"
+      ],
+      [
+        "hard_cases.py",
+        107,
+        "SS026"
+      ],
+      [
+        "hard_cases.py",
+        130,
+        "SS026"
+      ],
+      [
+        "hard_cases.py",
+        143,
+        "SS026"
+      ],
+      [
+        "webhook_service.py",
+        108,
+        "SS026"
+      ],
+      [
+        "webhook_service.py",
+        127,
+        "SS004"
+      ]
+    ],
+    "false_negatives": [
+      [
+        "hard_cases.py",
+        57,
+        "SS002"
+      ],
+      [
+        "hard_cases.py",
+        130,
+        "SS002"
+      ],
+      [
+        "hard_cases.py",
+        176,
+        "SS002"
+      ]
+    ],
+    "meta": {
+      "seconds": 0.207,
+      "loc": 755,
+      "diagnostics": []
+    }
+  }
+}

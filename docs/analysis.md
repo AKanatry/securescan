@@ -1,0 +1,195 @@
+# Analysis engine: algorithms, precision features and limits
+
+This document explains *how* SecureScan finds vulnerabilities. The code references are to `src/securescan/`.
+
+## 1. Pipeline
+
+```
+files ─▶ ast.parse ─▶ ModuleInfo (imports, functions, classes, handlers) ─▶ Project index
+                                                        │
+              ┌─────────────────────────────────────────┼───────────────────────────────┐
+              ▼                                         ▼                               ▼
+     pattern detectors                        secret scanner                  TaintEngine (§3-§6)
+     (per function scope)                     (text + AST)                    (global worklist)
+              └──────────────────────────────┬──────────┴───────────────────────────────┘
+                                             ▼
+                          findings → de-duplicate → policy (disable, severity, suppress, baseline)
+```
+
+## 2. Control-flow graphs (`analysis/cfg.py`)
+
+Every function body (and every module body) becomes a graph of basic blocks.
+
+* `if`/`while`/`for`/`try`/`with`/`match`/`assert` are lowered to blocks; `break`/`continue`/`return`/`raise` terminate
+  the current block.
+* **Branch conditions live on the edges** (`Edge.test`, `Edge.polarity`). The solver uses them to apply *guard effects*
+  (§5) to the state flowing along that edge.
+* **Exceptional control flow:** inside a `try` body every statement is its own block with an exceptional edge to every
+  handler (and to `finally`), so a handler's entry state is the join of all intermediate states of the protected region.
+* **No-return calls** (`abort()`, `sys.exit()`, `parser.error()`, ...) terminate the path, so `if not valid: abort(400)`
+  is a real guard.
+* A `for` target / `with … as` / `except … as` / `match` capture is a synthetic `Bind` statement.
+
+## 3. The abstract domain (`analysis/lattice.py`)
+
+A **fact** says: *this value may carry data from this source site, already neutralised for these vulnerability classes.*
+
+```
+Taint = (origin, site, sanitized: frozenset[str])      + trace (explanation only, not part of identity)
+```
+
+* `origin` is a source id (`http.flask.request`) or the symbolic `$param` (§4); `site` is the source location.
+* `sanitized` holds vulnerability classes (`"sql-injection"`, `"*"` = all) plus a few *provenance markers* (§6).
+* A **TaintSet** maps fact-key → fact; the **state** maps variable paths (`x`, `self.q`) → TaintSet.
+* The order is set inclusion per variable and the join is union: a *may* analysis. Because the trace is excluded from
+  fact identity, the lattice is finite (sources × subsets of classes), so the worklist **terminates**; a size cap
+  (`MAX_FACTS`) and a visit budget guard against pathological blow-ups.
+
+### Transfer functions (`FunctionAnalyzer`)
+
+| Construct | Rule |
+|---|---|
+| `x = e` | strong update of `x`; stale `x.field` keys are dropped |
+| `a.b = e` | strong update of the path `a.b`; `self.f = e` also publishes to the class-field store |
+| `a[i] = e`, `lst.append(e)` | weak update (union) of the container |
+| `a.b` (read) | `state[a.b] ∪ state[a]` (an object's taint flows to its fields) |
+| `a[i]`, `d.get(k)` | the *container's* taint; the key selects, it does not flow into the value |
+| literals, comparisons, `len()`, `isinstance()`, `str.isdigit()`... | no taint |
+| f-strings, `+`, `%`, `.format`, `join`, str methods, `json`, `os.path.*`, ... | union of operands (the *propagators*) |
+| `x, y = a, b` | element-wise |
+| comprehensions | iterate with a scoped copy of the state |
+| `try/except`, loops | via CFG edges and the solver |
+
+Unknown external calls propagate receiver and arguments to the result but tag it **`@opaque`** (§6).
+
+## 4. Inter-procedural analysis: summaries
+
+Each function is analysed with **symbolic parameters**: parameter *i* starts as the fact `$param#i`. The result of
+analysing a function is a **summary**:
+
+```
+Summary = ( ret:         facts returned (real source facts + $param#i facts that flow to the return value),
+            param_sinks: for each parameter i, the sinks it reaches inside the function, with the in-function trace )
+```
+
+At a call site the summary is *instantiated*:
+
+* `ret`: each `$param#i` fact is replaced by the facts of argument *i* (union their sanitized sets); real facts are copied.
+* `param_sinks`: for each fact of argument *i* not already sanitized for that sink class, a finding is created **at the
+  sink location**, with the trace `caller path → call → callee path → sink`.
+* If the argument fact is itself symbolic (the caller's own parameter), the sink is added to the *caller's* summary
+  instead, so flows are stitched across any call depth.
+
+Argument mapping handles methods (receiver → `self`), constructors (`Foo(x)` → `__init__`), keyword and `*args/**kwargs`
+arguments, nested functions and class-hierarchy method resolution (`self.m()`, `super().m()`, typed receivers).
+
+### Global fixpoint
+
+Functions are ordered **callee-first** by Tarjan SCCs of the static call graph and processed from a worklist. When a
+function's summary changes, its callers are re-queued; recursion and mutual recursion converge because summaries only
+grow in a finite lattice. Three more channels are tracked with the same re-queue mechanism:
+
+* **class fields** - `self.x = tainted` in one method is visible to `self.x` reads in the others;
+* **module globals** - top-level assignments and `global x; x = ...` writes inside functions;
+* **closures** - a nested function sees the taint of the enclosing function's variables (threads, callbacks).
+
+### Entry points (where real taint begins)
+
+Handlers get **real** source facts for their parameters instead of symbolic ones:
+Flask/Bottle/FastAPI route decorators, Django views and class-based views, DRF `api_view`, Tornado handlers, and
+**OpenAPI/connexion** `operationId`s (`analysis/openapi.py`). Parameters validated by the framework are treated as
+sanitized: Flask converters (`<int:id>`), numeric annotations (`n: int`), OpenAPI `integer`/`number`/`boolean`
+schemas. **Dependency-injected parameters** (`Depends(...)`) are *not* user input.
+
+## 5. Guards: validation on CFG edges (`analysis/guards.py`)
+
+When a branch condition proves a value safe on one side, the solver applies a *sanitization effect* to the state
+flowing along that edge. Recognised conditions (combined through `not`, `and`, `or`):
+
+| Condition | Effect on `x` |
+|---|---|
+| `x.isdigit()` / `isalnum()` / `isalpha()` / `isidentifier()` ... | all classes |
+| `x in ("a", "b")`, `x in ALLOWED`, `x == "literal"` | all classes |
+| `re.fullmatch(r"[A-Za-z0-9_]+", x)` (anchored safe character class) | all classes |
+| `isinstance(x, int)` | all classes |
+| `".." not in x` | path traversal |
+| `x.startswith(base)` / `base in x.parents` / `x.relative_to(base)` after `realpath`/`resolve` | path traversal |
+| `x.startswith("/") and not x.startswith("//")`, `url_has_allowed_host_and_scheme(x)` | open redirect |
+| `urlparse(x).netloc in ALLOWED` (transparent through `strip`, `lower`, `urlparse`...) | all classes |
+
+`A and B` being **false** (or `A or B` true) only guarantees what *every* child would have established, so the
+effects are intersected. `assert cond` is a branch whose false edge leaves the function.
+
+## 6. Precision features
+
+**Sanitizers** (`python_taint.yml › sanitizers`) neutralise specific classes: `shlex.quote` → command injection,
+`html.escape`/`markupsafe.escape`/`jsonify`/`render_template` → XSS, `os.path.basename`/`secure_filename` → path
+traversal, `int()`/`float()`/`uuid.UUID` → everything, `re.sub(r"[^a-z0-9]", "", x)` → everything.
+
+**Provenance markers** live inside the `sanitized` set but never *neutralise* a class on their own:
+
+| Marker | Set by | Meaning |
+|---|---|---|
+| `@opaque` | results of I/O sinks and unmodelled library calls | the value is *derived from* the input (a DB row, a file's content), not the input itself → ignored for `xss` and `path-traversal` |
+| `@normalized` | `realpath`, `abspath`, `Path.resolve` | a prefix check on this value is meaningful |
+| `@rel-slash`, `@no-dslash` | `startswith("/")`, `not startswith("//")` | both together make an open-redirect target safe |
+
+**Typed receivers.** A flow-insensitive pass infers types for locals, module globals and `self.x` fields from
+constructor calls (`cur = conn.cursor()` → `dbapi.Cursor`), so `cur.execute(q)` resolves to the exact sink instead of
+a name-only guess; SQLAlchemy `select(...)` builder chains are typed `Statement` and treat their arguments as bound
+parameters; `request.files["f"]` is a `FileStorage`.
+
+**Local-trust sources.** CLI arguments and environment variables are attacker-controlled only for classes where a local
+user is the threat (command/code injection, SQL, deserialization). Path traversal, SSRF, redirect, XSS... from `argv`
+or `os.environ` are not reported (use `--audit` to include them).
+
+**Fixed-origin URLs.** `"https://api.example.com/" + tainted` can only change the path, not the host, so it is not SSRF.
+
+**Pattern findings are subsumed by taint findings** on the same line and CWE (one finding, with the trace).
+
+## 7. Confidence, severity and priority
+
+* **Confidence**: `high` for exact-name sinks reached from a concrete source; `medium` for name-only (suffix) sinks and
+  flows that crossed a sanitizer for another class; `low` for speculative (audit) findings.
+* **Severity** comes from the rule, lowered one level when the source is local (CLI/env).
+* **Priority** (platform, `scoring.py`): `severity × confidence`, +15 % when reachable from a remote entry point,
+  −60 % in test code, −40 % for speculative findings; the contributing factors are shown in the UI.
+
+## 8. Known limitations (by design)
+
+| Pattern | Behaviour |
+|---|---|
+| Dynamic dispatch: registries (`HANDLERS[name](x)`), `getattr(obj, name)(x)` | not resolved (flows into the callee are only reported in `--audit`) |
+| Functions returned from functions, `functools.partial`, lambdas stored in variables | calls through such values are not resolved |
+| Second-order flows (data stored in a database, then used) | not modelled; database results are `@opaque` |
+| Parameter-only flows with no known caller (`def load(self, table): ...execute(...)`) | reported only in `--audit` (low confidence) |
+| Templates | `|safe` / `autoescape` in template files are not analysed; `mark_safe`/`Markup` calls are |
+| Custom validators the engine cannot see (`if not is_valid(x): abort()`) | treated as no validation → potential false positive |
+| Equality guards against non-constant values (`candidate != base`) | not modelled |
+| Languages other than Python | not supported |
+| Soundness | this is a bug *finder* (high precision, deliberately incomplete), not a verifier |
+
+## 9. Complexity and performance
+
+Per function: the worklist visits each block a bounded number of times (monotone growth in a finite lattice, budget
+`40·|blocks|`). Globally each function is analysed at most 12 times. Measured on the CPython standard library
+(296k LOC, 15k functions, 593 files): **30 s ≈ 9.8k LOC/s** end to end (parse+index 7 s, detectors 8 s, taint 14 s),
+single process, no internal errors. Hot paths use a single cached traversal per function (`FuncInfo.nodes`) and
+one-pass per-class field typing.
+
+## 10. Extending the model
+
+```yaml
+# my_rules.yml  -  passed with --rules, or `custom_rules:` in .securescan.yml
+sources:
+  - {id: http.myframework, kind: http, trust: remote, names: [myframework.request.params, "*.get_param"]}
+sinks:
+  - {vuln: command-injection, names: [mylib.run_unsafe], args: [0]}
+  - {vuln: sql-injection, names: ["*.run_query"], args: [0], kwargs: [sql], confidence: medium}
+sanitizers:
+  - {classes: [command-injection], names: [mylib.quote]}
+propagators: [mylib.transform]
+```
+
+Name patterns: `a.b.c` (exact, import-resolved), `a.b.*` (prefix), `*.b.c` (suffix: any receiver, medium confidence).
+`vuln` values are the rule slugs (`securescan rules`).

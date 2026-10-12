@@ -48,7 +48,9 @@ class Taint:
 
     def is_sanitized_for(self, vuln: str) -> bool:
         s = self.sanitized
-        return ALL in s or vuln in s or (OPAQUE in s and vuln in OPAQUE_BLOCKS)
+        if ALL in s or vuln in s or (OPAQUE in s and vuln in OPAQUE_BLOCKS):
+            return True
+        return vuln == "open-redirect" and "@rel-slash" in s and "@no-dslash" in s
 
     def sanitize(self, classes: frozenset[str]) -> Taint:
         if ALL in self.sanitized or classes <= self.sanitized:

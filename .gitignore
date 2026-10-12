@@ -17,3 +17,8 @@ web/dist/
 data/
 benchmarks/results/
 benchmarks/external/
+web/test-results/
+web/playwright-report/
+test-results/
+prof.out
+*_report.json

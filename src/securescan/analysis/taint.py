@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
-from securescan.analysis.guards import NORMALIZED, GuardContext, guard_effects
+from securescan.analysis.guards import NORMALIZED, GuardContext, guard_effects, regex_sub_sanitizes
 from securescan.analysis.lattice import (
     EMPTY,
     OPAQUE,
@@ -110,6 +110,8 @@ class FunctionResult:
     hits: list[Hit]
     field_writes: dict[tuple[str, str], TaintSet]
     final_state: State | None = None  # only kept for module bodies (globals)
+    global_writes: dict[str, TaintSet] = field(default_factory=dict)  # names declared `global` and assigned here
+    closure_vars: dict[str, TaintSet] = field(default_factory=dict)  # variables visible to nested functions
 
 
 class TaintContext:
@@ -124,6 +126,11 @@ class TaintContext:
         self.field_readers: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
         self.module_globals: dict[str, State] = {}
         self.global_readers: defaultdict[str, set[str]] = defaultdict(set)
+        # taint written to module globals from inside functions (`global x; x = ...`), per module
+        self.global_writes: dict[str, dict[str, TaintSet]] = {}
+        # taint of variables a nested function can capture, per enclosing function
+        self.closure_state: dict[str, dict[str, TaintSet]] = {}
+        self.closure_readers: defaultdict[str, set[str]] = defaultdict(set)
         self.cfgs: dict[str, CFG] = {}
         self.visits: defaultdict[str, int] = defaultdict(int)
         self.iterations = 0
@@ -154,6 +161,9 @@ class FunctionAnalyzer:
         self.hits: list[Hit] = []
         self.param_sinks: dict[tuple, ParamSink] = {}
         self.field_writes: dict[tuple[str, str], TaintSet] = {}
+        self.global_decl: set[str] = {n for node in fn.nodes if isinstance(node, ast.Global) for n in node.names}
+        self.global_writes: dict[str, TaintSet] = {}
+        self.closure_acc: dict[str, TaintSet] = {}
         self._edge_cache: dict[int, list] = {}
         self._dispatch: dict[type, Callable[[Any, State], TaintSet]] = {
             ast.Name: self.ev_name, ast.Attribute: self.ev_attribute, ast.Subscript: self.ev_subscript,
@@ -223,6 +233,8 @@ class FunctionAnalyzer:
 
         # final pass over converged states: collect hits / return taint / summary data
         self.reporting = True
+        for var, ts in in_states.get(cfg.entry.id, {}).items():
+            self.note_binding(var, ts)  # real taint on handler parameters is visible to nested functions
         final_state: State | None = None
         for block in rpo:
             state = dict(in_states.get(block.id, {}))
@@ -237,7 +249,8 @@ class FunctionAnalyzer:
                     state_join_into(merged, in_states.get(b.id, {}))
             final_state = merged
         summary = Summary(self.ret, self.param_sinks)
-        return FunctionResult(summary, self.hits, self.field_writes, final_state)
+        return FunctionResult(summary, self.hits, self.field_writes, final_state, self.global_writes,
+                              self.closure_acc)
 
     def initial_state(self) -> State:
         st: State = {}
@@ -364,6 +377,7 @@ class FunctionAnalyzer:
                 step = self.step("assign", node, f"Flows into `{name}`")
                 new = ts_extend(ts, step)
                 st[name] = ts_union(st[name], new) if weak and name in st else new
+                self.note_binding(name, new)
             elif not weak:
                 st.pop(name, None)
         elif isinstance(target, ast.Attribute):
@@ -391,6 +405,17 @@ class FunctionAnalyzer:
                 self.assign(e, ts, st, node)
         elif isinstance(target, ast.Starred):
             self.assign(target.value, ts, st, node)
+
+    def note_binding(self, name: str, ts: TaintSet) -> None:
+        """Record real taint bound to ``name`` for nested functions (closures) and `global` writes."""
+        if not self.reporting:
+            return
+        real = {k: t for k, t in ts.items() if not t.symbolic}
+        if not real:
+            return
+        self.closure_acc[name] = ts_union(self.closure_acc.get(name, EMPTY), real)
+        if name in self.global_decl:
+            self.global_writes[name] = ts_union(self.global_writes.get(name, EMPTY), real)
 
     @staticmethod
     def kill_fields(st: State, name: str) -> None:
@@ -437,6 +462,12 @@ class FunctionAnalyzer:
         name = node.id
         if name in self.fn.local_names:
             return EMPTY
+        parent = self.fn.parent
+        while parent is not None:  # a free variable of a nested function: captured from the enclosing scope
+            if name in parent.local_names:
+                self.ctx.closure_readers[parent.key].add(self.fn.key)
+                return self.ctx.closure_state.get(parent.key, {}).get(name, EMPTY)
+            parent = parent.parent
         out = EMPTY
         imp = self.m.imports.get(name)
         if imp is not None:
@@ -451,6 +482,9 @@ class FunctionAnalyzer:
             g = mg.get(name)
             if g:
                 out = ts_union(out, g)
+        gw = self.ctx.global_writes.get(self.m.name, {}).get(name)
+        if gw:
+            out = ts_union(out, gw)
         return out
 
     def ev_attribute(self, node: ast.Attribute, st: State) -> TaintSet:
@@ -573,6 +607,12 @@ class FunctionAnalyzer:
         # 2. results that never carry taint
         if self.spec.neutral and self.spec.neutral.match(q):
             return result
+        # 2b. re.sub(<negated safe class>, "", x) strips everything but safe characters
+        if q in {"re.sub", "re.subn"} and len(node.args) >= 3 and everything:
+            pat, rep = node.args[0], node.args[1]
+            if isinstance(pat, ast.Constant) and isinstance(pat.value, str) and isinstance(rep, ast.Constant) \
+                    and isinstance(rep.value, str) and regex_sub_sanitizes(pat.value, rep.value):
+                return ts_union(result, ts_sanitize(everything, frozenset({ALL})))
         # 3. sanitizers
         san = self.spec.sanitizers.match(q)
         if san:
@@ -908,6 +948,17 @@ class TaintEngine:
                     requeue |= ctx.field_readers.get(fkey, set())
                 elif merged is not cur:
                     ctx.class_fields[fkey] = merged
+            for gname, gts in res.global_writes.items():
+                bucket = ctx.global_writes.setdefault(fn.module.name, {})
+                cur_g = bucket.get(gname, EMPTY)
+                merged_g = ts_union(cur_g, gts)
+                if len(merged_g) != len(cur_g):
+                    bucket[gname] = merged_g
+                    requeue |= ctx.global_readers.get(fn.module.name, set())
+            prev_closure = ctx.closure_state.get(fn.key, {})
+            if {k: frozenset(v) for k, v in res.closure_vars.items()} != {k: frozenset(v) for k, v in prev_closure.items()}:
+                ctx.closure_state[fn.key] = res.closure_vars
+                requeue |= ctx.closure_readers.get(fn.key, set())
             if fn.is_module_body and res.final_state is not None:
                 real: State = {}
                 for var, ts in res.final_state.items():

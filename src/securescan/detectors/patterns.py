@@ -32,6 +32,12 @@ _WEAK_CIPHER_ATTRS = frozenset({
     "cryptography.hazmat.primitives.ciphers.algorithms.IDEA",
     "cryptography.hazmat.decrepit.ciphers.algorithms.ARC4",
 })
+# call -> index of the key/secret argument
+_KEY_ARG = {
+    "hmac.new": 0, "hmac.digest": 0, "jwt.encode": 1, "jwt.decode": 1, "cryptography.fernet.Fernet": 0,
+    "Crypto.Cipher.AES.new": 0, "Cryptodome.Cipher.AES.new": 0, "itsdangerous.URLSafeSerializer": 0,
+    "itsdangerous.URLSafeTimedSerializer": 0, "itsdangerous.TimedSerializer": 0,
+}
 _SUBPROCESS = frozenset({"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
                          "subprocess.Popen"})
 _WEAK_TLS = frozenset({"PROTOCOL_SSLv2", "PROTOCOL_SSLv3", "PROTOCOL_TLSv1", "PROTOCOL_TLSv1_1", "SSLv2",
@@ -248,6 +254,12 @@ class PatternDetector:
             if missing and not any(k.arg is None for k in call.keywords):
                 self.finding("insecure-cookie", call, f"Cookie set without {' / '.join(missing)}",
                              confidence=Confidence.MEDIUM)
+        key_index = _KEY_ARG.get(q)
+        if key_index is not None:
+            arg = call.args[key_index] if len(call.args) > key_index else kws.get("key")
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str | bytes) and len(arg.value) >= 8:
+                self.finding("hardcoded-secret", call, f"Hard-coded cryptographic key passed to `{_short(q)}`",
+                             confidence=Confidence.MEDIUM)
         # insecure random in sensitive call context is handled in assign / return checks
 
     def _debug_true(self, kws: dict[str, ast.expr]) -> bool:
@@ -390,10 +402,11 @@ class PatternDetector:
             self.finding("weak-tls-version", node, f"Deprecated protocol `{node.attr}` configured")
 
     def check_decorators(self, fn: FuncInfo) -> None:
-        for d in fn.decorators:
-            if d.endswith("csrf_exempt"):
-                assert fn.node is not None
-                self.finding("csrf-disabled", fn.node, f"`{fn.name}` is exempt from CSRF protection",
+        assert fn.node is not None
+        for dec in fn.node.decorator_list:
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if self.qual(target).endswith("csrf_exempt"):
+                self.finding("csrf-disabled", dec, f"`{fn.name}` is exempt from CSRF protection",
                              confidence=Confidence.MEDIUM)
 
     # ---------------------------------------------------------------- returns in sensitive functions

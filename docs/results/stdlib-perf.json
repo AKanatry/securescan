@@ -1,0 +1,13 @@
+{
+  "loc": 295883,
+  "seconds": 30.2,
+  "files": 593,
+  "functions": 15364,
+  "phase_ms": {
+    "parse+index": 7125.33,
+    "detectors": 7972.16,
+    "taint": 13727.42,
+    "postprocess": 0.33,
+    "discover+read": 1176.47
+  }
+}

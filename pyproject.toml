@@ -48,7 +48,7 @@ markers = ["slow: long-running benchmark tests"]
 line-length = 110
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = ["benchmarks/corpus", "benchmarks/external", "migrations/versions", "web", "data"]
+extend-exclude = ["benchmarks/corpus", "benchmarks/holdout", "benchmarks/external", "migrations/versions", "web", "data"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

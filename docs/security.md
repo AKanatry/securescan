@@ -1,0 +1,68 @@
+# Security model
+
+SecureScan analyses *untrusted* source code on behalf of authenticated users, so the platform is itself a security
+product that must be secure. This document lists the assets, trust boundaries, threats and the controls that mitigate
+them, with the tests that pin each control down.
+
+## Assets and trust boundaries
+
+| Asset | Why it matters |
+|---|---|
+| Uploaded source code (and findings derived from it) | customers' intellectual property; may contain secrets |
+| Credentials / tokens (passwords, JWT secret, AI key) | account takeover; spend on the AI provider |
+| Server availability and host integrity | scans run on the server |
+| Triage decisions / audit trail | integrity of the security record |
+
+```
+ browser ──HTTPS──▶ API ──▶ DB                 untrusted: every upload, every request field, the
+                     │                                      contents of every analysed file, AI output
+                     ├──▶ scan subprocess ─▶ sources dir    trusted: server config, the rule YAML shipped
+                     └──▶ AI provider (optional, opt-in)               with the package
+```
+
+## Threats and controls
+
+| # | Threat | Control | Test |
+|---|---|---|---|
+| 1 | **Zip slip / path traversal in an archive** (`../x`, absolute, `C:\`, backslash tricks) | every entry normalised and re-checked against the resolved extraction root; offending archives are rejected | `test_security.py::TestUploadHardening::test_zip_slip_is_rejected` |
+| 2 | **Zip bomb / disk exhaustion** | limits enforced on the *streamed* bytes (not on the sizes the archive declares), per-entry compression-ratio cap, entry-count cap, only `.py`/OpenAPI files are written | `…test_decompression_bomb_is_stopped`, `…test_only_analysable_files_are_extracted` |
+| 3 | **Symlink entries** pointing outside the tree | symlink entries are skipped; source reads refuse symlinks | `…test_symlink_entries_are_skipped` |
+| 4 | **Hostile source code** (deep nesting, huge literals, endless loops in analysis, NUL bytes, Python 2) | code is only parsed, never executed; the engine runs in a child process with a wall-clock limit (+ memory limit on POSIX); `RecursionError`/syntax errors become diagnostics, one function's failure never aborts the scan | `test_scan_timeout_marks_scan_failed`, `test_syntax_error_files_do_not_fail_the_scan` |
+| 5 | **Broken access control** (horizontal/IDOR) | every project/scan/finding lookup goes through ownership checks; foreign resources return `404`; tested across every read and write endpoint of the project, scan and finding resources | `TestTenantIsolation` |
+| 6 | **Credential stuffing / brute force** | scrypt hashing; per-(IP, e-mail) sliding-window limiter; identical errors and equalised timing for unknown accounts | `test_bad_credentials_are_indistinguishable`, `test_login_rate_limit` |
+| 7 | **Token theft / replay** | 30-min access tokens held only in memory; refresh tokens `httpOnly`, `SameSite=Strict`, rotated, server-side revocable; replay of a rotated token revokes the family; token *type* is verified (an access token is not a refresh token) | `test_refresh_rotation_and_csrf_header`, `test_access_token_cannot_be_used_as_refresh_and_vice_versa` |
+| 8 | **CSRF** | bearer tokens are not ambient credentials; the only cookie-authenticated endpoints require a non-simple header | `…csrf_header` |
+| 9 | **XSS in the UI** | React text nodes everywhere; code is tokenised and rendered as text; no `dangerouslySetInnerHTML`; strict CSP (`script-src 'self'`, no inline scripts); `X-Frame-Options: DENY` | `components.test.tsx` (labels and code are not parsed as HTML), CSP verified in e2e |
+| 10 | **CSV formula injection** in exports | cells starting with `= + - @` are prefixed | `routes/scans.py::_csv_safe` |
+| 11 | **Secrets leaking from scanned code** | reports and snippets carry *masked* values; AI prompts are redacted (`ai/redact.py`) before leaving the server | `TestRedaction` |
+| 12 | **Prompt injection via analysed code** | the model is told that `<untrusted_code>` is data; its output is schema-constrained, length-clamped, and a proposed fix must lie inside the shown window; **no output is ever executed**, and a fix is only called *verified* if the deterministic engine agrees | `TestExplanationValidation`, `TestAnthropicProvider` |
+| 13 | **Data exfiltration to the AI provider** | the remote provider is used only if the server is configured for it **and** the project opted in; the built-in provider needs no network | `test_ai_requires_project_opt_in_for_remote_providers` |
+| 14 | **Misconfiguration in production** | the server refuses to start without a ≥ 32-char `SECURESCAN_SECRET_KEY`; docs/OpenAPI disabled; HSTS; secure cookies; CORS allow-list | `TestSettings` |
+| 15 | **Information disclosure through errors** | uniform error envelope; unhandled exceptions are logged with a request id and returned as a generic `500`; validation errors never echo input | `test_invalid_email_rejected_without_echoing_input` |
+| 16 | **Dependency / supply-chain risk** | few direct dependencies; Dependabot; `pip-audit` and `npm audit` in CI; non-root, read-only-rootfs container with all capabilities dropped | `ci.yml`, `docker-compose.yml` |
+| 17 | **Race conditions in state changes** | session exit runs *before* the response is sent (`scope="function"`), covered by a real-socket test; triage updates and audit events share a transaction | `test_real_server.py` |
+| 18 | **Metrics exposure** | optional bearer token for `/metrics` | `test_metrics_endpoint_can_be_protected_with_a_token` |
+
+## What the platform does *not* protect against
+
+* A malicious **administrator** (admins can read every project).
+* Compromise of the host or database.
+* The scan sandbox is process isolation with timeouts, **not** a container/VM boundary. Parsing untrusted Python is
+  safe by construction (nothing is executed), but if you analyse hostile code at scale, run workers in a dedicated,
+  network-less container.
+* Denial of service by many large concurrent uploads is mitigated by size limits and a bounded worker pool, not by
+  per-tenant quotas (a roadmap item).
+
+## Hardening checklist for production
+
+- [ ] `SECURESCAN_ENVIRONMENT=production` with a random `SECURESCAN_SECRET_KEY` (≥ 32 chars)
+- [ ] Terminate TLS in front (set `SECURESCAN_COOKIE_SECURE=true`, `SECURESCAN_TRUSTED_PROXIES=true` only if the proxy sets `X-Forwarded-For`)
+- [ ] `SECURESCAN_CORS_ORIGINS` limited to your UI origin(s)
+- [ ] `SECURESCAN_REGISTRATION_OPEN=false` after creating the admin (or front the service with SSO)
+- [ ] `SECURESCAN_METRICS_TOKEN` set (or `/metrics` blocked at the proxy)
+- [ ] PostgreSQL with a dedicated least-privilege role; backups for DB and `/data`
+- [ ] Regular image rebuilds (Dependabot PRs) and a log pipeline on the JSON logs
+
+## Reporting a vulnerability
+
+See [SECURITY.md](../SECURITY.md).

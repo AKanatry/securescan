@@ -113,6 +113,8 @@ class TestTenantIsolation:
             ("get", f"/api/scans/{scan['id']}/findings"), ("get", f"/api/scans/{scan['id']}/export"),
             ("get", f"/api/scans/{scan['id']}/source?path=app.py"), ("post", f"/api/scans/{scan['id']}/cancel"),
             ("get", f"/api/findings/{fid}"), ("post", f"/api/findings/{fid}/explain"),
+            ("get", f"/api/projects/{pid}/fixed"), ("get", f"/api/scans/{scan['id']}/files"),
+            ("post", f"/api/findings/{fid}/verify-fix"), ("delete", f"/api/scans/{scan['id']}"),
         ]
         for method, url in probes:
             assert getattr(client, method)(url, headers=hb).status_code == 404, url

@@ -28,6 +28,7 @@ _PROVIDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
     ("SendGrid API key", re.compile(r"\bSG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}\b")),
     ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("Stripe webhook secret", re.compile(r"\bwhsec_[A-Za-z0-9]{24,}\b")),
     ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b")),
     ("OpenAI API key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{40,}\b")),
     ("JSON Web Token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
@@ -36,7 +37,7 @@ _PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED 
 _KEY_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 _URL_CREDS = re.compile(r"\b[a-z][a-z0-9+.\-]*://([^\s:/@'\"]+):([^\s@/'\"]{3,})@[^\s/'\"]+", re.I)
 
-_SECRET_WORDS = {"password", "passwd", "pwd", "passphrase", "secret", "token", "apikey", "credential",
+_SECRET_WORDS = {"password", "passwd", "pwd", "pw", "passphrase", "secret", "token", "apikey", "credential",
                  "credentials", "secretkey", "privatekey", "accesskey", "authkey"}
 _PAIRS = {("api", "key"), ("secret", "key"), ("private", "key"), ("access", "key"), ("auth", "key"),
           ("access", "token"), ("client", "secret"), ("auth", "token")}

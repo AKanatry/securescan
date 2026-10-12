@@ -232,7 +232,7 @@ def _is_injection(node: ast.expr | None) -> bool:
     """``= Depends(get_db)`` style defaults and ``Annotated[T, Depends(...)]`` metadata."""
     if isinstance(node, ast.Call):
         chain = _chain(node.func)
-        return bool(chain) and chain[-1] in _INJECTORS
+        return chain is not None and chain[-1] in _INJECTORS
     if isinstance(node, ast.Subscript):
         inner = node.slice
         elts = inner.elts if isinstance(inner, ast.Tuple) else [inner]

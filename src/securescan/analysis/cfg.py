@@ -75,6 +75,15 @@ class CFG:
         return order
 
 
+NORETURN_NAMES = frozenset({"abort", "exit", "_exit", "quit", "fatal"})
+
+
+def _is_noreturn(call: ast.Call) -> bool:
+    f = call.func
+    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    return name in NORETURN_NAMES
+
+
 def _expr_stmt(expr: ast.expr) -> ast.Expr:
     node = ast.Expr(value=expr)
     return ast.copy_location(node, expr)
@@ -145,6 +154,13 @@ class _Builder:
                 else:
                     cur = self.emit(_expr_stmt(item.context_expr), cur)
             return self.stmts(s.body, cur)
+        if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and _is_noreturn(s.value):
+            cur = self.emit(s, cur)  # abort(403), sys.exit(1), parser.error(...): control never continues
+            if self.handlers:
+                self.exc_edges(cur)
+            else:
+                self.link(cur, self.exit)
+            return None
         if isinstance(s, ast.Return):
             cur = self.emit(s, cur)
             self.link(cur, self.exit)

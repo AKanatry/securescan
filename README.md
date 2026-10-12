@@ -11,7 +11,7 @@ finding carries the full path from source to sink, across functions and files.
 | **Engine** | Deterministic, dependency-light static analyzer (CFG construction, inter-procedural taint analysis with function summaries, guard/sanitizer modelling, pattern and secret detectors). Usable as a CLI or library. |
 | **Platform** | FastAPI backend (auth, projects, background scans, triage lifecycle, SARIF export, Prometheus metrics) and a React/TypeScript UI with a custom design system. |
 | **AI** | Explanations, attack scenarios and fix suggestions on top of the deterministic engine. Every suggested fix is **re-verified by re-running the engine** (the finding must disappear and no new one may appear). Works offline; optionally uses Claude. |
-| **Quality** | Labeled accuracy benchmark with precision/recall, Bandit baseline, real-world app evaluation, ~290 automated tests (unit, property, integration, real-server, e2e, WCAG audits). |
+| **Quality** | Labeled accuracy benchmark with a held-out set and a Bandit baseline, real-world app evaluation, ~350 automated tests (unit, integration, real-server, e2e, WCAG audits). |
 
 ![Dashboard](docs/screenshots/dark-dashboard.png)
 
@@ -75,10 +75,11 @@ algorithms, precision features, and known limitations.
 
 ## Accuracy
 
-On the labeled corpus in [`benchmarks/corpus`](benchmarks/corpus) SecureScan scores
-precision / recall of **1.00 / 1.00** - but that corpus was used while developing the engine, so treat it as a
-regression suite. The honest numbers (held-out cases, real vulnerable applications, comparison with Bandit) are in
-[docs/evaluation.md](docs/evaluation.md).
+On the labeled corpus in [`benchmarks/corpus`](benchmarks/corpus) SecureScan scores precision / recall of
+**1.00 / 1.00**, but I developed the engine against that corpus, so it is a regression suite, not evidence. On a
+**held-out set** written afterwards, the *first untuned run* scored precision **0.91** / recall **0.76** (Bandit:
+0.58 / 0.48), and **0.98 / 0.87** after fixing what it revealed. It scans 9.8k lines of code per second and finds its own
+code clean. Full methodology, real-application review and limitations: [docs/evaluation.md](docs/evaluation.md).
 
 ## Project layout
 

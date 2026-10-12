@@ -21,6 +21,8 @@ from securescan.rules.spec import ALL
 
 Effect = tuple[str, frozenset[str], str | None]  # (variable path, classes neutralised, required marker)
 NORMALIZED = "@normalized"  # marker set by realpath/abspath/normpath/resolve
+REL_SLASH = "@rel-slash"  # value starts with a single "/" ...
+NO_DOUBLE_SLASH = "@no-dslash"  # ... and not with "//": together a same-host relative URL
 
 _ALL = frozenset({ALL})
 _PATH = frozenset({"path-traversal"})
@@ -125,6 +127,20 @@ def guard_effects(test: ast.expr, polarity: bool, ctx: GuardContext) -> list[Eff
             return [e for v in test.values for e in guard_effects(v, True, ctx)]
         if isinstance(test.op, ast.Or) and not polarity:
             return [e for v in test.values for e in guard_effects(v, False, ctx)]
+        # `A and B` is false / `A or B` is true: at least one child decided it, so only effects that EVERY child
+        # would have established on the same variable still hold
+        per_child = [guard_effects(v, polarity, ctx) for v in test.values]
+        if per_child and all(per_child):
+            first = {(k, req): cls for k, cls, req in per_child[0]}
+            common: list[Effect] = []
+            for (k, req), cls in first.items():
+                shared = cls
+                for other in per_child[1:]:
+                    match = [c for kk, c, rr in other if kk == k and rr == req]
+                    shared = shared & match[0] if match else frozenset()
+                if shared:
+                    common.append((k, shared, req))
+            return common
         return []
     if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
         return _compare_effects(test, polarity, ctx)
@@ -162,6 +178,23 @@ def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> li
 
 def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Effect]:
     func = test.func
+    if isinstance(func, ast.Attribute) and func.attr == "startswith" and test.args:
+        # open-redirect idiom: a value that starts with "/" but not "//" is a relative path on this host
+        lit = test.args[0]
+        key = target_key(func.value, ctx)
+        if key and isinstance(lit, ast.Constant) and isinstance(lit.value, str):
+            if lit.value == "/" and polarity:
+                return [(key, frozenset({REL_SLASH}), None)]
+            if lit.value in {"//", "/\\"} and not polarity:
+                return [(key, frozenset({NO_DOUBLE_SLASH}), None)]
+        if key and isinstance(lit, ast.Tuple) and not polarity and lit.elts and all(
+                isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith("//")
+                for e in lit.elts):
+            return [(key, frozenset({NO_DOUBLE_SLASH}), None)]
+    qn0 = ctx.qualify(func)
+    if qn0.rsplit(".", 1)[-1] in {"url_has_allowed_host_and_scheme", "is_safe_url", "is_safe_redirect_url"}             and polarity and test.args:
+        key = target_key(test.args[0], ctx)
+        return [(key, frozenset({"open-redirect"}), None)] if key else []
     if isinstance(func, ast.Attribute):
         if func.attr in _CHECK_METHODS and polarity and not test.args:
             key = target_key(func.value, ctx)
@@ -201,3 +234,19 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
         key = target_key(test.args[0], ctx)
         return [(key, _PATH, None)] if key else []
     return []
+
+
+_NEG_CLASS = re.compile(r"^\[\^(?:[A-Za-z0-9_\-]|\w|\d|[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]\+?$")
+_SAFE_REPLACEMENTS = frozenset({"", "_", "-"})
+_WORD_COMPLEMENTS = frozenset({r"\W", r"\W+", r"[^\w]", r"[^\w]+", r"[\W_]", r"[\W_]+"})
+
+
+def regex_sub_sanitizes(pattern: str, replacement: str) -> bool:
+    """Does ``re.sub(pattern, replacement, s)`` leave only safe characters (everything else is removed)?
+
+    Accepts negated character classes of letters/digits/underscore/hyphen and the word-complement shorthands
+    (backslash-W and "not word" classes), with an empty (or underscore / hyphen) replacement.
+    """
+    if replacement not in _SAFE_REPLACEMENTS:
+        return False
+    return pattern in _WORD_COMPLEMENTS or bool(_NEG_CLASS.match(pattern))

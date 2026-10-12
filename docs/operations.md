@@ -1,0 +1,116 @@
+# Operations guide
+
+## Deploy with Docker Compose
+
+```bash
+cp .env.example .env        # set SECURESCAN_SECRET_KEY and POSTGRES_PASSWORD
+docker compose up -d --build
+curl -fsS localhost:8000/readyz
+```
+
+The image is a three-stage build (Node → wheels → slim Python runtime), runs as a non-root user (`uid 10001`), has a
+`HEALTHCHECK` on `/readyz`, and the compose service runs with a **read-only root filesystem**, `tmpfs /tmp`, all
+capabilities dropped and `no-new-privileges`. The entrypoint applies migrations (`alembic upgrade head`, with retries
+while the database starts) and refuses to start without a secret key.
+
+First account: open the UI and register - the first user becomes the administrator. Then set
+`SECURESCAN_REGISTRATION_OPEN=false` if the instance should not accept further sign-ups.
+
+### Without Docker
+
+```bash
+pip install ".[server,postgres]"
+export SECURESCAN_ENVIRONMENT=production SECURESCAN_SECRET_KEY=… SECURESCAN_DATABASE_URL=postgresql+psycopg://…
+export SECURESCAN_AUTO_CREATE_SCHEMA=false SECURESCAN_WEB_DIST=/path/to/web/dist
+alembic upgrade head
+uvicorn securescan_server.main:app_factory --factory --host 0.0.0.0 --port 8000 --proxy-headers
+```
+
+## Configuration reference
+
+All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is also read).
+
+| Variable | Default | Description |
+|---|---|---|
+| `ENVIRONMENT` | `development` | `development`, `production` or `test`. Production enforces the secret-key rule, secure cookies by default, HSTS, and disables the API docs |
+| `SECRET_KEY` | *(dev: generated)* | JWT signing key. **Required in production, ≥ 32 characters** |
+| `DATABASE_URL` | `sqlite:///./data/securescan.db` | any SQLAlchemy URL; use `postgresql+psycopg://…` in production |
+| `AUTO_CREATE_SCHEMA` | `true` | create tables on start-up (development). Set `false` in production and use Alembic |
+| `DATA_DIR` | `./data` | uploaded/extracted sources live in `<DATA_DIR>/sources/<scan-id>` |
+| `ACCESS_TOKEN_MINUTES` / `REFRESH_TOKEN_DAYS` | `30` / `7` | token lifetimes |
+| `REGISTRATION_OPEN` | `true` | allow sign-ups (the very first account is always allowed) |
+| `COOKIE_SECURE` | production: `true` | `Secure` flag of the refresh cookie |
+| `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW_SECONDS` | `10` / `60` | attempts per window, per client IP and e-mail |
+| `CORS_ORIGINS` | `http://localhost:5173,…` | comma-separated allow-list |
+| `TRUSTED_PROXIES` | `false` | honour `X-Forwarded-For` for rate limiting (only behind a proxy you control) |
+| `SCAN_MODE` | `subprocess` | `subprocess` (production) or `inline` (tests) |
+| `SCAN_WORKERS` / `SCAN_TIMEOUT_SECONDS` | `2` / `300` | parallel scans / per-scan wall-clock limit |
+| `MAX_UPLOAD_MB` / `MAX_EXTRACTED_MB` / `MAX_ARCHIVE_FILES` | `25` / `200` / `10000` | upload limits |
+| `SOURCE_RETENTION_DAYS` | `30` | sources older than this are deleted at start-up (the code viewer then says so) |
+| `AI_PROVIDER` | `offline` | `offline` or `anthropic` |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | – / `claude-opus-5-5` | credentials and model for the AI provider |
+| `AI_TIMEOUT_SECONDS` | `45` | per-request timeout |
+| `WEB_DIST` | – | directory with the built SPA (the container sets it) |
+| `LOG_LEVEL` / `LOG_JSON` | `INFO` / `true` | log verbosity and JSON format |
+| `METRICS_ENABLED` / `METRICS_TOKEN` | `true` / – | `/metrics` switch; optional bearer token |
+
+## AI assistance
+
+* **offline** (default) works without network or credentials: explanations from the rule knowledge base and the actual
+  trace, plus a few *mechanical* auto-fixes (`yaml.load → safe_load`, `md5 → sha256`, drop `verify=False`, …).
+* **anthropic** uses the official `anthropic` SDK with structured (JSON-schema) output. Set
+  `SECURESCAN_AI_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. It is used only for projects whose owner enabled
+  *Allow remote AI assistance*. Code excerpts are redacted for credentials first. The model defaults to
+  `claude-opus-5-5`; override with `SECURESCAN_ANTHROPIC_MODEL`.
+* Any suggested fix can be **verified**: the server applies it in memory, re-scans the project and reports whether the
+  finding disappeared without introducing new ones (`POST /findings/{id}/verify-fix`).
+
+## Observability
+
+**Logs** - one JSON object per line (`ts, level, logger, msg, request_id, method, path, status, duration_ms`). The
+`request_id` equals the `X-Request-ID` response header, so a user-reported id leads straight to the log lines.
+
+**Metrics** (`/metrics`, Prometheus text format):
+
+| Metric | Type | Labels |
+|---|---|---|
+| `securescan_http_requests_total` | counter | `method, route, status` (route templates, so cardinality is bounded) |
+| `securescan_http_request_seconds` | histogram | `method, route` |
+| `securescan_scans_total` / `securescan_scan_seconds` | counter / histogram | `status` |
+| `securescan_logins_total` | counter | `outcome` |
+| `securescan_ai_requests_total` | counter | `provider, outcome` |
+
+A ready-made stack: `docker compose -f docker-compose.yml -f docker/monitoring/compose.monitoring.yml up` starts
+Prometheus and Grafana with a provisioned *SecureScan* dashboard (request rate/latency, scan throughput and
+duration, failed logins, AI usage). Suggested alerts: `5xx` rate > 1 %, scan failure ratio > 10 %, `readyz` failing,
+failed logins spike.
+
+## Backup and restore
+
+* **Database**: `pg_dump` (the schema is managed by Alembic).
+* **Sources** (`/data/sources`) are reproducible from the original uploads and may be excluded; without them the UI
+  code viewer and fix verification are unavailable for the affected scans.
+* Restore: restore the dump, run `alembic upgrade head`, start the app.
+
+## Upgrades
+
+`alembic upgrade head` runs automatically in the container entrypoint. Migrations are tested to match the ORM models
+(`tests/server/test_migrations.py`). Roll back one revision with `alembic downgrade -1`.
+
+## Scaling and limits
+
+Single process by design (see [architecture.md](architecture.md#concurrency-and-scaling)). Throughput is bounded by
+`SCAN_WORKERS` and CPU; a 300k-LOC project analyses in roughly 30 s on one core. To scale out, replace the in-process
+`ScanExecutor` with a queue consumer and the `RateLimiter` with a Redis-backed one before running multiple replicas.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Container exits immediately with code 64 | `SECURESCAN_SECRET_KEY` is missing |
+| "waiting for the database" in the log | PostgreSQL is not reachable / wrong `DATABASE_URL` |
+| Login works but the session is lost on reload | `COOKIE_SECURE=true` over plain HTTP (the browser drops the cookie) |
+| Scan stays `failed` with "time limit" | raise `SCAN_TIMEOUT_SECONDS` or exclude generated code (`exclude` in the project settings) |
+| Many `could not be analysed` diagnostics | Python 2 code or files with syntax errors are skipped, not fatal |
+| AI buttons return 503 | provider unreachable/rate-limited; the message says which |
+| 429 on login | rate limit hit (`Retry-After` header) |
