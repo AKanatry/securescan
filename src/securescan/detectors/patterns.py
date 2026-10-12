@@ -58,9 +58,10 @@ def _is_static_str(node: ast.AST) -> bool:
 
 
 class PatternDetector:
-    def __init__(self, project: Project, emit: Emit) -> None:
+    def __init__(self, project: Project, emit: Emit, audit: bool = False) -> None:
         self.project = project
         self.emit = emit
+        self.audit = audit  # enables hygiene rules whose precision depends on data-flow context (SS026/SS027)
         self.fn: FuncInfo | None = None
 
     # ---------------------------------------------------------------- helpers
@@ -164,7 +165,9 @@ class PatternDetector:
                 self.finding("unsafe-yaml-load", call, "yaml.load without a safe loader can instantiate arbitrary objects")
 
         # subprocess / os.system with dynamic commands
-        if q in _SUBPROCESS:
+        if not self.audit:
+            pass
+        elif q in _SUBPROCESS:
             sh = kws.get("shell")
             if sh is not None and not (isinstance(sh, ast.Constant) and not sh.value):
                 arg = call.args[0] if call.args else kws.get("args")
@@ -176,7 +179,7 @@ class PatternDetector:
                          confidence=Confidence.MEDIUM)
 
         # SQL string building
-        if tail in {"execute", "executemany", "executescript"} and call.args:
+        if self.audit and tail in {"execute", "executemany", "executescript"} and call.args:
             self.check_sql_building(call)
 
         # temp files
@@ -424,8 +427,8 @@ def _short(q: str) -> str:
     return q[2:] if q.startswith(UNKNOWN + ".") else q
 
 
-def detect_patterns(project: Project, emit: Emit) -> None:
-    det = PatternDetector(project, emit)
+def detect_patterns(project: Project, emit: Emit, audit: bool = False) -> None:
+    det = PatternDetector(project, emit, audit)
     for fn in project.all_functions():
         det.run(fn)
         det.check_returns(fn)

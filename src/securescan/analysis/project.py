@@ -395,6 +395,8 @@ class Qualifier:
                 return self.spec.types.get(f"{base}.{node.attr}")
             q = self.qualify(node)
             return self.spec.types.get(q)
+        if isinstance(node, ast.Subscript):
+            return self.spec.types.get(self.qualify(node.value) + "[]")
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             lt = self.type_of(node.left)
             return lt if lt == "pathlib.Path" else None

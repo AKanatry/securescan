@@ -16,6 +16,9 @@ from securescan.model import TraceStep
 from securescan.rules.spec import ALL
 
 PARAM = "$param"
+OPAQUE = "@opaque"  # provenance marker: value derived from an I/O or unmodelled library call
+# vulnerability classes about *reflecting the input itself*; data merely derived from I/O does not count
+OPAQUE_BLOCKS = frozenset({"xss"})
 MAX_TRACE = 28
 MAX_FACTS = 48
 
@@ -44,7 +47,8 @@ class Taint:
         return self.site[1]
 
     def is_sanitized_for(self, vuln: str) -> bool:
-        return ALL in self.sanitized or vuln in self.sanitized
+        s = self.sanitized
+        return ALL in s or vuln in s or (OPAQUE in s and vuln in OPAQUE_BLOCKS)
 
     def sanitize(self, classes: frozenset[str]) -> Taint:
         if ALL in self.sanitized or classes <= self.sanitized:

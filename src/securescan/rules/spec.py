@@ -112,6 +112,8 @@ class TaintSpec:
     sinks: NameMatcher[SinkSpec] = field(default_factory=NameMatcher)
     sanitizers: NameMatcher[SanitizerSpec] = field(default_factory=NameMatcher)
     neutral: NameMatcher[bool] = field(default_factory=NameMatcher)
+    propagators: NameMatcher[bool] = field(default_factory=NameMatcher)
+    propagator_methods: frozenset[str] = frozenset()
     types: dict[str, str] = field(default_factory=dict)
     mutators: frozenset[str] = frozenset()
     neutral_methods: frozenset[str] = frozenset()
@@ -144,6 +146,9 @@ class TaintSpec:
                 self.sanitizers.add(n, spec_s)
         for n in raw.get("neutral", []) or []:
             self.neutral.add(n, True)
+        for n in raw.get("propagators", []) or []:
+            self.propagators.add(n, True)
+        self.propagator_methods = self.propagator_methods | frozenset(raw.get("propagator_methods", []) or [])
         self.types.update(raw.get("types", {}) or {})
         self.mutators = self.mutators | frozenset(raw.get("mutators", []) or [])
         self.neutral_methods = self.neutral_methods | frozenset(raw.get("neutral_methods", []) or [])

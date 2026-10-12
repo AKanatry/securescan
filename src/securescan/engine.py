@@ -165,7 +165,7 @@ class Scanner:
         # 2. pattern + secret detectors
         t = time.perf_counter()
         try:
-            detect_patterns(project, emit)
+            detect_patterns(project, emit, self.config.audit)
         except RecursionError:
             diags.append(Diagnostic("", "warning", "pattern detectors aborted: expression nesting too deep"))
         detect_secrets(modules, emit)

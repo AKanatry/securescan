@@ -118,6 +118,10 @@ def postprocess(findings: list[Finding]) -> list[Finding]:
         cur = unique.get(key)
         if cur is None or (f.category == "taint" and cur.category != "taint"):
             unique[key] = f
+    # one secret per line: a provider token / private key is more specific than a credential-looking name
+    specific = {(f.location.file, f.location.line) for f in unique.values() if f.rule_id in {"SS041", "SS042"}}
+    unique = {k: f for k, f in unique.items()
+              if not (f.rule_id == "SS040" and (f.location.file, f.location.line) in specific)}
     # a pattern finding is redundant when a taint finding on the same line covers the same CWE
     taint_cover = {(f.location.file, f.location.line, f.cwe) for f in unique.values() if f.category == "taint"}
     result = [

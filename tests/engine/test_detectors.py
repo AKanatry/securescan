@@ -34,7 +34,7 @@ from tests.engine.helpers import findings, rule_ids, scan
     ("import random\napi_key = random.randint(0, 99999)", "SS022"),
 ])
 def test_pattern_rule_fires(code, rule):
-    assert rule in rule_ids(code), code
+    assert rule in rule_ids(code, audit=rule in AUDIT_ONLY), code
 
 
 @pytest.mark.parametrize("code,rule", [
@@ -67,7 +67,8 @@ def test_sql_string_building_pattern_without_known_source():
 def get(cur, uid):
     cur.execute("SELECT * FROM users WHERE id = " + uid)
 '''
-    assert "SS027" in rule_ids(src)
+    assert "SS027" not in rule_ids(src)  # hygiene rule: audit mode only
+    assert "SS027" in rule_ids(src, audit=True)
 
 
 def test_sql_building_with_constants_only_is_quiet():
@@ -76,7 +77,7 @@ TABLE = "users"
 def get(cur):
     cur.execute(f"SELECT * FROM {TABLE} WHERE id = {int(5)}")
 '''
-    assert "SS027" not in rule_ids(src)
+    assert "SS027" not in rule_ids(src, audit=True)
 
 
 def test_taint_finding_subsumes_pattern_finding_on_same_line():

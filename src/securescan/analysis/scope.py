@@ -140,6 +140,7 @@ class ModuleInfo:
     all_funcs: list[FuncInfo] = field(default_factory=list)
     global_names: set[str] = field(default_factory=set)
     const_values: dict[str, ast.expr] = field(default_factory=dict)  # names assigned exactly once at top level
+    key_counts: dict[str, int] = field(default_factory=dict)  # disambiguates redefined functions
     module_func: FuncInfo | None = None
 
     def line_text(self, lineno: int) -> str:
@@ -383,8 +384,13 @@ class _Collector:
         qual = self._qual(node.name, func, cls)
         owner = cls if func is None else None
         params = _params(node, self.m)
+        key = f"{self.m.name}:{qual}"
+        seen = self.m.key_counts.get(key, 0)
+        self.m.key_counts[key] = seen + 1
+        if seen:  # the same name defined twice in one scope: keep both analysable
+            key = f"{key}#{seen + 1}"
         fn = FuncInfo(
-            key=f"{self.m.name}:{qual}", qual=qual, name=node.name, node=node, module=self.m, cls=owner,
+            key=key, qual=qual, name=node.name, node=node, module=self.m, cls=owner,
             params=params, body=node.body, parent=func,
             decorators=[d for d in (_decorator_name(x, self.m) for x in node.decorator_list) if d]
             + [x.id for x in node.decorator_list if isinstance(x, ast.Name)],

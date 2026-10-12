@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import heapq
+import re
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
@@ -21,6 +22,7 @@ from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
 from securescan.analysis.guards import GuardContext, guard_effects
 from securescan.analysis.lattice import (
     EMPTY,
+    OPAQUE,
     PARAM,
     State,
     Taint,
@@ -37,6 +39,28 @@ from securescan.model import Location, TraceStep
 from securescan.rules.spec import ALL, NameMatcher, SinkSpec, TaintSpec
 
 _NUMERIC_CASTS = frozenset({"int", "float", "bool"})
+_OPAQUE_SET = frozenset({OPAQUE})
+_ORIGIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^/\s?#{}%]+[/?#]")
+_ORIGIN_VULNS = frozenset({"ssrf", "open-redirect"})
+
+
+def _leading_text(node: ast.expr) -> str:
+    """Compile-time prefix of a string-building expression ('' when it starts with dynamic data)."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else ""
+    if isinstance(node, ast.JoinedStr):
+        first = node.values[0] if node.values else None
+        return str(first.value) if isinstance(first, ast.Constant) else ""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add | ast.Mod):
+        return _leading_text(node.left)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format"             and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+        return node.func.value.value.split("{", 1)[0]
+    return ""
+
+
+def has_fixed_origin(node: ast.expr | None) -> bool:
+    """True for URLs like ``"https://api.example.com/" + x``: only the path can be influenced."""
+    return node is not None and bool(_ORIGIN_RE.match(_leading_text(node)))
 MAX_VISITS_PER_FUNCTION = 12
 
 
@@ -580,14 +604,29 @@ class FunctionAnalyzer:
                     "assign", node, f"Added to `{key}`")))
             return result
         # 6. unknown external call: the result may depend on receiver and arguments
-        if everything:
-            if isinstance(func, ast.Attribute) and func.attr == "get" and \
-                    isinstance(kw_ts.get("type"), dict) and any(
-                        isinstance(k.value, ast.Name) and k.value.id in _NUMERIC_CASTS
-                        for k in node.keywords if k.arg == "type"):
-                return ts_union(result, ts_sanitize(everything, frozenset({ALL})))
+        if isinstance(func, ast.Attribute) and func.attr in {"get", "pop"} and node.args:
+            # mapping lookup: the key *selects* a value, it does not flow into it
+            data = recv
+            for ts in arg_ts[1:]:
+                data = ts_union(data, ts)
+            for ts in kw_ts.values():
+                data = ts_union(data, ts)
+            everything = ts_union(data, star_kw)
+        if not everything:
+            return result
+        if isinstance(func, ast.Attribute) and func.attr == "get" and any(
+                k.arg == "type" and isinstance(k.value, ast.Name) and k.value.id in _NUMERIC_CASTS
+                for k in node.keywords):
+            return ts_union(result, ts_sanitize(everything, frozenset({ALL})))
+        if not self.spec.sinks.match(q) and self.is_propagator(q, func):
             return ts_union(result, everything)
-        return result
+        # I/O calls (sinks) and unmodelled library calls produce data *derived from* the input, not the input
+        return ts_union(result, ts_sanitize(everything, _OPAQUE_SET))
+
+    def is_propagator(self, q: str, func: ast.expr) -> bool:
+        if self.spec.propagators.match(q):
+            return True
+        return isinstance(func, ast.Attribute) and func.attr in self.spec.propagator_methods
 
     def map_args(self, r: Resolved, node: ast.Call, recv: TaintSet, arg_ts: list[TaintSet],
                  kw_ts: dict[str, TaintSet], star_kw: TaintSet) -> dict[int, TaintSet]:
@@ -670,25 +709,27 @@ class FunctionAnalyzer:
             conf = sink.confidence
             if how == NameMatcher.SUFFIX and conf == "high":
                 conf = "medium"
-            selected: list[TaintSet] = []
+            selected: list[tuple[TaintSet, ast.expr | None]] = []
             for idx in sink.args:
                 if has_star:
-                    selected.extend(arg_ts)  # *args makes positions unknowable: be conservative
+                    selected.extend((ts, None) for ts in arg_ts)  # *args: positions unknowable, be conservative
                     break
                 if idx < len(arg_ts):
-                    selected.append(arg_ts[idx])
+                    selected.append((arg_ts[idx], node.args[idx]))
+            kw_nodes = {k.arg: k.value for k in node.keywords if k.arg}
             for name in sink.kwargs:
                 if name in kw_ts:
-                    selected.append(kw_ts[name])
+                    selected.append((kw_ts[name], kw_nodes.get(name)))
             if star_kw and sink.kwargs:
-                selected.append(star_kw)
+                selected.append((star_kw, None))
             if sink.receiver:
-                selected.append(recv)
-            if how == NameMatcher.SUFFIX and sink.args and node.args and \
-                    isinstance(node.args[0], ast.Constant):
+                selected.append((recv, None))
+            if how == NameMatcher.SUFFIX and sink.args and node.args and                     isinstance(node.args[0], ast.Constant):
                 continue
             sink_step = self.step("sink", node, f"Reaches `{_short(q)}` ({sink.vuln})")
-            for ts in selected:
+            for ts, arg_node in selected:
+                if sink.vuln in _ORIGIN_VULNS and has_fixed_origin(arg_node):
+                    continue
                 for fact in ts.values():
                     if fact.is_sanitized_for(sink.vuln):
                         continue
