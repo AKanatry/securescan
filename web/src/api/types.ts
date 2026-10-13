@@ -65,6 +65,43 @@ export interface Repository {
   webhook_secret: string | null;
 }
 
+export type ChannelKind = "slack" | "webhook" | "email";
+export type ChannelTrigger = "new_findings" | "grade_drop" | "scan_failed";
+
+export interface NotificationChannel {
+  id: string;
+  kind: ChannelKind;
+  name: string;
+  /** only the host: the full URL is a secret and is never returned */
+  target_host: string | null;
+  triggers: ChannelTrigger[];
+  min_severity: Severity;
+  enabled: boolean;
+  last_status: "ok" | "failed" | "skipped" | null;
+  last_error: string;
+  last_sent_at: string | null;
+  created_at: string;
+  /** signing key of a generic webhook, present only in the response that creates or rotates it */
+  secret: string | null;
+}
+
+export interface ChannelList {
+  email_available: boolean;
+  email_address: string | null;
+  channels: NotificationChannel[];
+}
+
+export interface Delivery {
+  id: string;
+  scan_id: string | null;
+  event: string;
+  reasons: string[];
+  status: "ok" | "failed" | "skipped";
+  http_status: number | null;
+  error: string;
+  created_at: string;
+}
+
 export interface Project {
   id: string;
   name: string;

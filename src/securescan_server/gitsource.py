@@ -19,11 +19,9 @@ proxy as well.
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import re
 import shutil
-import socket
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -32,13 +30,11 @@ from urllib.parse import urlsplit
 
 from securescan_server.archive import wanted
 from securescan_server.config import Settings
+from securescan_server.netguard import UnsafeUrl, resolve_target
 
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,99}$")
-_BAD_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f\\'\"`<>{}|^]")
 _MAX_URL = 500
 _COPY_CHUNK = 256 * 1024
-# 127.1, 0x7f.0.0.1, 2130706433, 0177.0.0.1: spellings of an IPv4 address that some resolvers expand and others do not
-_NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", re.I)
 
 
 class RepositoryError(ValueError):
@@ -52,29 +48,9 @@ def validate_branch(name: str) -> str:
     return name
 
 
-def _public_addresses(host: str, port: int) -> list[str]:
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError):
-        raise RepositoryError("the repository host cannot be resolved") from None
-    return sorted({str(i[4][0]) for i in infos})
-
-
-def _is_public(address: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(address.split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global
-
-
 def validate_repo_url(url: str, settings: Settings) -> str:
     """Return the normalised URL or raise :class:`RepositoryError`."""
     url = url.strip()
-    if not url or len(url) > _MAX_URL:
-        raise RepositoryError("enter the repository URL")
     if re.search(r"[\x00-\x1f\x7f]", url) or url.startswith("-"):
         raise RepositoryError("the repository URL contains characters that are not allowed")
     if settings.git_allow_local_paths and (url.startswith("file://") or os.path.isabs(url)):
@@ -82,34 +58,12 @@ def validate_repo_url(url: str, settings: Settings) -> str:
         if not (path / ".git").exists() and not (path / "HEAD").exists():
             raise RepositoryError("the local path is not a Git repository")
         return str(path)
-    if _BAD_URL_CHARS.search(url):
-        raise RepositoryError("the repository URL contains characters that are not allowed")
-    parts = urlsplit(url)
-    allowed = {"https"} | ({"http"} if settings.git_allow_insecure_http else set())
-    if parts.scheme not in allowed:
-        raise RepositoryError("only https:// repository URLs are supported" if not settings.git_allow_insecure_http
-                              else "only https:// and http:// repository URLs are supported")
-    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
-        raise RepositoryError("do not put credentials in the URL")
-    if parts.fragment or not parts.hostname:
-        raise RepositoryError("the repository URL is not valid")
     try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:
-        raise RepositoryError("the repository URL has an invalid port") from None
-    host = parts.hostname.lower().rstrip(".")
-    if _NUMERIC_HOST.fullmatch(host):
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            raise RepositoryError("write IP addresses in their canonical form (for example 203.0.113.7)") from None
-    if settings.git_allowed_hosts and host not in {h.lower() for h in settings.git_allowed_hosts}:
-        raise RepositoryError(f"repositories on {host} are not allowed on this server")
-    if not settings.git_allow_private_hosts:
-        addresses = _public_addresses(host, port)
-        if not addresses or not all(_is_public(a) for a in addresses):
-            raise RepositoryError("the repository host does not resolve to a public address")
-    return url
+        return resolve_target(url, noun="repository URL", allow_http=settings.git_allow_insecure_http,
+                              allow_private=settings.git_allow_private_hosts,
+                              allowed_hosts=settings.git_allowed_hosts, max_length=_MAX_URL).url
+    except UnsafeUrl as exc:
+        raise RepositoryError(str(exc)) from None
 
 
 def _git_env(home: Path) -> dict[str, str]:

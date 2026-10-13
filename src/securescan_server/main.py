@@ -22,7 +22,17 @@ from securescan_server.config import Settings, get_settings
 from securescan_server.db import Database
 from securescan_server.deps import AppContext
 from securescan_server.logging_setup import configure_logging, request_id_var
-from securescan_server.routes import auth, findings, misc, projects, repository, scans, webhooks
+from securescan_server.notify import Notifier
+from securescan_server.routes import (
+    auth,
+    findings,
+    misc,
+    notifications,
+    projects,
+    repository,
+    scans,
+    webhooks,
+)
 from securescan_server.security import TokenService
 from securescan_server.worker import ScanExecutor, purge_old_sources
 
@@ -48,7 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.database_url)
     tokens = TokenService(settings.ensure_secret(), settings.access_token_minutes, settings.refresh_token_days)
     executor = ScanExecutor(db, settings)
-    ctx = AppContext(settings=settings, db=db, tokens=tokens, executor=executor, explainer=build_explainer(settings))
+    notifier = Notifier(db, settings)
+    executor.on_finished = notifier.scan_finished
+    ctx = AppContext(settings=settings, db=db, tokens=tokens, executor=executor, explainer=build_explainer(settings),
+                     notifier=notifier)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -64,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("securescan api started (env=%s, ai=%s)", settings.environment, ctx.explainer.name)
         yield
         executor.shutdown()
+        notifier.shutdown()
         db.dispose()
 
     app = FastAPI(
@@ -142,7 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.exception("unhandled error: %s", type(exc).__name__)
         return error(500, "internal_error", "an unexpected error occurred")
 
-    for module in (auth, projects, repository, scans, findings, misc, webhooks):
+    for module in (auth, projects, repository, notifications, scans, findings, misc, webhooks):
         app.include_router(module.router)
 
     _mount_spa(app, settings.web_dist)

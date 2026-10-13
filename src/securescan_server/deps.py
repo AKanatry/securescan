@@ -13,6 +13,7 @@ from securescan_server.ai.base import Explainer
 from securescan_server.config import Settings
 from securescan_server.db import Database
 from securescan_server.models import Project, User
+from securescan_server.notify import Notifier
 from securescan_server.security import RateLimiter, TokenError, TokenService
 from securescan_server.worker import ScanExecutor
 
@@ -27,6 +28,7 @@ class AppContext:
     executor: ScanExecutor
     explainer: Explainer
     limiter: RateLimiter = field(default_factory=RateLimiter)
+    notifier: Notifier | None = None
 
 
 def get_ctx(request: Request) -> AppContext:

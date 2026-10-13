@@ -56,6 +56,23 @@ class Settings(BaseSettings):
     webhook_rate_window_seconds: int = 60  # ... per window per project
     public_base_url: str = ""  # shown to users to build webhook URLs; empty: they see the path only
 
+    # --- notifications (Slack-compatible webhooks, signed generic webhooks, e-mail to the project owner)
+    notify_enabled: bool = True
+    notify_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)  # empty: any public host
+    notify_allow_private_hosts: bool = False
+    notify_allow_insecure_http: bool = False
+    notify_timeout_seconds: float = 10.0
+    notify_retry_delay_seconds: float = 2.0  # one retry after a network error or a 5xx answer
+    notify_max_per_hour: int = 20  # deliveries per channel; further events are logged as skipped
+    notify_max_channels_per_project: int = 10
+    smtp_host: str = ""  # empty: e-mail channels are unavailable
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    smtp_from: str = "securescan@localhost"
+    smtp_timeout_seconds: float = 15.0
+
     # --- AI assistance
     ai_provider: Literal["offline", "anthropic"] = "offline"
     anthropic_api_key: str = ""
@@ -71,7 +88,7 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
     metrics_token: str = ""  # when set, /metrics requires `Authorization: Bearer <token>`
 
-    @field_validator("cors_origins", "git_allowed_hosts", mode="before")
+    @field_validator("cors_origins", "git_allowed_hosts", "notify_allowed_hosts", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
         if isinstance(v, str):

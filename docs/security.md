@@ -42,6 +42,10 @@ them, with the tests that pin each control down.
 | 16 | **Dependency / supply-chain risk** | few direct dependencies; Dependabot; `pip-audit` and `npm audit` in CI; non-root, read-only-rootfs container with all capabilities dropped | `ci.yml`, `docker-compose.yml` |
 | 17 | **Race conditions in state changes** | session exit runs *before* the response is sent (`scope="function"`), covered by a real-socket test; triage updates and audit events share a transaction | `test_real_server.py` |
 | 18 | **Metrics exposure** | optional bearer token for `/metrics` | `test_metrics_endpoint_can_be_protected_with_a_token` |
+| 23 | **SSRF through an alert webhook URL** | same rules as repository URLs (https only, no credentials, canonical IPs, public addresses only, optional allow-list), and the request is **pinned to the addresses that were just validated** - the connection goes to that IP while TLS still checks the host name - so DNS rebinding between check and send cannot redirect it; redirects are never followed; responses are size-capped and never stored | `test_notifications.py::TestNetguard`, `TestChannelApi`, `TestDeliveryDiscipline` |
+| 24 | **The server as a spam relay / harassment tool** | e-mail goes only to the project owner's own address (a recipient in the request is ignored); per-channel hourly cap; channel cap per project; the test endpoint is rate-limited | `TestEmail`, `test_hourly_cap_skips_and_records_it` |
+| 25 | **Injection through message content** (finding titles, project names are attacker-influenced) | Slack text is escaped (`& < >`) so a title cannot ping `@channel` or forge links; e-mail subjects are collapsed to one line (no header injection); webhook bodies are JSON | `TestRendering` |
+| 26 | **Secret exposure through the API** | a Slack/webhook URL often carries a token, so only its host is ever returned; a signing secret is shown once and can be rotated | `test_crud_and_masking`, `TestSigning` |
 | 19 | **SSRF through the repository URL** (cloud metadata, loopback, internal services) | `https` only, no embedded credentials; the host must resolve **only** to public addresses (checked when it is configured and again before every clone, IPv4-mapped IPv6 included); optional host allow-list; redirects disabled in git | `test_repository.py::TestUrlValidation` |
 | 20 | **Argument / command injection into `git`** (`--upload-pack=…`, `-oProxyCommand=…`) | no shell; URL and branch validated by a strict grammar and passed after `--`/`--branch`; a branch from a webhook payload is validated again; scrubbed environment (no system/user git config, no prompts) | `TestUrlValidation`, `TestBranch`, `TestFetch::test_invalid_branch_never_reaches_git` |
 | 21 | **Hostile repository content** (hooks, symlinks, submodules, huge trees) | shallow clone with `core.symlinks=false`, no submodules, no tags; hooks are never installed by a clone and nothing in the clone is executed; only analysable files are copied out, no symlinks, under the upload's count/size limits; the clone is deleted; hard timeout, killable on cancel | `TestFetch` |
@@ -56,6 +60,8 @@ them, with the tests that pin each control down.
   network-less container.
 * **DNS rebinding between the URL check and git's own lookup.** The check narrows the window but cannot close it; for
   strict environments set `SECURESCAN_GIT_ALLOWED_HOSTS` (and/or an egress proxy/firewall rule for the workers).
+* Alert delivery is best effort: a down receiver loses the message after one retry (the failure is logged and shown on the
+  channel). The generic webhook's signing secret, like the Git webhook secret, is stored in clear text in the database.
 * Private repositories: no Git credentials are stored, so none are protected or leaked. The per-project **webhook secret**
   is stored in the database in clear text (verifying an HMAC needs the raw value), so treat the database as sensitive; it is
   shown to the owner once and is revoked by rotating or disconnecting.
@@ -69,6 +75,7 @@ them, with the tests that pin each control down.
 - [ ] `SECURESCAN_CORS_ORIGINS` limited to your UI origin(s)
 - [ ] `SECURESCAN_REGISTRATION_OPEN=false` after creating the admin (or front the service with SSO)
 - [ ] `SECURESCAN_METRICS_TOKEN` set (or `/metrics` blocked at the proxy)
+- [ ] `SECURESCAN_NOTIFY_ALLOWED_HOSTS` set to your chat/incident hosts (e.g. `hooks.slack.com`)
 - [ ] `SECURESCAN_GIT_ALLOWED_HOSTS` set to the Git hosts you use (e.g. `github.com`), `PUBLIC_BASE_URL` set
 - [ ] PostgreSQL with a dedicated least-privilege role; backups for DB and `/data`
 - [ ] Regular image rebuilds (Dependabot PRs) and a log pipeline on the JSON logs

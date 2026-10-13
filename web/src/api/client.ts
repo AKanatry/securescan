@@ -8,6 +8,12 @@ import type {
   Project,
   ProjectSettings,
   Repository,
+  ChannelKind,
+  ChannelList,
+  ChannelTrigger,
+  Delivery,
+  NotificationChannel,
+  Severity,
   Rule,
   ScanDetail,
   ScanSummary,
@@ -175,6 +181,16 @@ export const api = {
   rotateWebhookSecret: (id: string) => request<Repository>("POST", `/api/projects/${id}/repository/webhook-secret`),
   scanRepository: (id: string, audit = false) =>
     request<ScanDetail>("POST", `/api/projects/${id}/scans/repository`, { json: { audit } }),
+  channels: (id: string) => request<ChannelList>("GET", `/api/projects/${id}/notifications`),
+  createChannel: (
+    id: string,
+    body: { kind: ChannelKind; name: string; target: string; triggers: ChannelTrigger[]; min_severity: Severity },
+  ) => request<NotificationChannel>("POST", `/api/projects/${id}/notifications`, { json: body }),
+  updateChannel: (channelId: string, body: Partial<{ name: string; enabled: boolean; triggers: ChannelTrigger[]; min_severity: Severity }>) =>
+    request<NotificationChannel>("PATCH", `/api/notifications/${channelId}`, { json: body }),
+  deleteChannel: (channelId: string) => request<void>("DELETE", `/api/notifications/${channelId}`),
+  rotateChannelSecret: (channelId: string) => request<NotificationChannel>("POST", `/api/notifications/${channelId}/secret`),
+  testChannel: (channelId: string) => request<Delivery>("POST", `/api/notifications/${channelId}/test`),
   fixed: (id: string) =>
     request<{ fingerprint: string; rule_id: string; title: string; file: string; severity: number; first_seen_at: string; fixed_at: string }[]>(
       "GET",

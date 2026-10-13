@@ -67,7 +67,8 @@ def make_zip(files: dict[str, str | bytes]) -> bytes:
 @pytest.fixture()
 def settings(tmp_path: Path) -> Settings:
     return Settings(
-        environment="test", database_url="sqlite://", data_dir=tmp_path / "data", secret_key="t" * 48,
+        environment="test", database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", data_dir=tmp_path / "data",
+        secret_key="t" * 48,
         scan_mode="inline", scan_workers=1, log_level="WARNING", log_json=False, metrics_enabled=True,
         max_upload_mb=2, max_extracted_mb=5, max_archive_files=200, login_rate_limit=100,
     )

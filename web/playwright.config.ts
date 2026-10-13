@@ -30,6 +30,10 @@ export default defineConfig({
       SECURESCAN_LOG_LEVEL: "WARNING",
       SECURESCAN_LOG_JSON: "false",
       SECURESCAN_LOGIN_RATE_LIMIT: "500",
+      // alert channels may point at a closed local port, so the tests can add one without any network
+      SECURESCAN_NOTIFY_ALLOW_PRIVATE_HOSTS: "true",
+      SECURESCAN_NOTIFY_ALLOW_INSECURE_HTTP: "true",
+      SECURESCAN_NOTIFY_RETRY_DELAY_SECONDS: "0",
     },
   },
 });

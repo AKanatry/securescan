@@ -48,7 +48,8 @@ def repo(tmp_path: Path) -> Path:
 @pytest.fixture()
 def settings(tmp_path: Path) -> Settings:
     return Settings(
-        environment="test", database_url="sqlite://", data_dir=tmp_path / "data", secret_key="t" * 48,
+        environment="test", database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", data_dir=tmp_path / "data",
+        secret_key="t" * 48,
         scan_mode="inline", scan_workers=1, log_level="WARNING", log_json=False, metrics_enabled=True,
         max_upload_mb=2, max_extracted_mb=5, max_archive_files=200, login_rate_limit=100,
         git_allow_local_paths=True, max_active_scans_per_project=3, webhook_rate_limit=100,
@@ -80,7 +81,7 @@ def dns(monkeypatch):
                 raise socket.gaierror("no such host") from None
         return [(2, 1, 6, "", (ip, port)) for ip in table[host]]
 
-    monkeypatch.setattr("securescan_server.gitsource.socket.getaddrinfo", fake)
+    monkeypatch.setattr("securescan_server.netguard.socket.getaddrinfo", fake)
     return table
 
 
@@ -114,13 +115,13 @@ class TestUrlValidation:
     @pytest.mark.parametrize("host", ["2130706433", "0x7f000001", "0x7f.0.0.1", "127.1", "0177.0.0.1", "017700000001", "0"])
     def test_unusual_spellings_of_an_ip_address_are_refused_whatever_the_resolver_does(self, host, monkeypatch):
         # a resolver that expands these (glibc does) must not be able to smuggle loopback past the check
-        monkeypatch.setattr("securescan_server.gitsource.socket.getaddrinfo",
+        monkeypatch.setattr("securescan_server.netguard.socket.getaddrinfo",
                             lambda h, p, *a, **k: [(2, 1, 6, "", ("93.184.216.34", p))])
         with pytest.raises(RepositoryError, match="canonical form"):
             validate_repo_url(f"https://{host}/x", strict())
 
     def test_canonical_public_ip_literal_is_fine(self, monkeypatch):
-        monkeypatch.setattr("securescan_server.gitsource.socket.getaddrinfo",
+        monkeypatch.setattr("securescan_server.netguard.socket.getaddrinfo",
                             lambda h, p, *a, **k: [(2, 1, 6, "", (h, p))])
         assert validate_repo_url("https://93.184.216.34/x", strict())
 

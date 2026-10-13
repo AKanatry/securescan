@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -38,6 +39,7 @@ class ScanExecutor:
         self._procs: dict[str, subprocess.Popen[bytes]] = {}
         self._cancelled: set[str] = set()
         self._lock = threading.Lock()
+        self.on_finished: Callable[[str], None] | None = None  # called once a scan completed or failed
 
     # ------------------------------------------------------------------ lifecycle
     def recover(self) -> None:
@@ -94,6 +96,7 @@ class ScanExecutor:
                 ingest_result(s, scan, payload)
                 scan.status, scan.finished_at = "completed", utcnow()
             metrics.SCANS_TOTAL.labels(status="completed").inc()
+            self._announce(scan_id)
         except ScanCancelled:
             self._finish(scan_id, "cancelled", None)
             metrics.SCANS_TOTAL.labels(status="cancelled").inc()
@@ -101,11 +104,20 @@ class ScanExecutor:
             log.exception("scan %s failed", scan_id)
             self._finish(scan_id, "failed", str(exc)[:500])
             metrics.SCANS_TOTAL.labels(status="failed").inc()
+            self._announce(scan_id)
         finally:
             metrics.SCAN_SECONDS.observe(time.perf_counter() - started)
             with self._lock:
                 self._procs.pop(scan_id, None)
                 self._cancelled.discard(scan_id)
+
+    def _announce(self, scan_id: str) -> None:
+        """Tell the notifier a scan reached a final state; a notification problem never affects the scan."""
+        if self.on_finished is not None:
+            try:
+                self.on_finished(scan_id)
+            except Exception:
+                log.exception("notification hook failed for scan %s", scan_id)
 
     def _fetch_repository(self, scan_id: str, root: Path, url: str | None, branch: str | None) -> None:
         """Clone the project's repository into the scan's source directory and record the scanned commit."""

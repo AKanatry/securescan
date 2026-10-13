@@ -205,6 +205,15 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await page.getByRole("button", { name: /Connect repository/ }).click();
       await expect(page.getByRole("alert")).toContainText("https");
       await check("project/settings (repository error)");
+      await expect(page.getByRole("heading", { name: "Alerts" })).toBeVisible();
+      await page.locator("#ch-url").fill("http://127.0.0.1:9/hook");
+      await page.locator("#ch-name").fill("Local test hook");
+      await page.getByRole("button", { name: "Add channel" }).click();
+      const channels = page.getByRole("list", { name: "Alert channels" });
+      await expect(channels.getByText("Local test hook")).toBeVisible();
+      await page.getByRole("button", { name: /Send a test message to Local test hook/ }).click();
+      await expect(channels.getByText(/Last delivery failed/)).toBeVisible();
+      await check("project/settings (alert channel)");
       await page.getByRole("tab", { name: /Scans/ }).click();
       await page.getByRole("link", { name: /Latest findings/ }).click();
       await page.locator(".finding-row").first().click();

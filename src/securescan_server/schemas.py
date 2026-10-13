@@ -282,3 +282,57 @@ class RepositoryOut(BaseModel):
 class RepositoryScanIn(BaseModel):
     branch: str | None = Field(default=None, max_length=100)
     audit: bool = False
+
+
+# ---------------------------------------------------------------- notifications
+NotifyKind = Literal["slack", "webhook", "email"]
+NotifyTrigger = Literal["new_findings", "grade_drop", "scan_failed"]
+SeverityName = Literal["info", "low", "medium", "high", "critical"]
+
+
+class ChannelIn(BaseModel):
+    kind: NotifyKind
+    name: str = Field(default="", max_length=80)
+    target: str = Field(default="", max_length=500)  # the incoming-webhook / endpoint URL (not used for e-mail)
+    triggers: list[NotifyTrigger] = Field(default_factory=lambda: ["new_findings", "grade_drop", "scan_failed"])
+    min_severity: SeverityName = "high"
+
+
+class ChannelPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    target: str | None = Field(default=None, max_length=500)
+    triggers: list[NotifyTrigger] | None = None
+    min_severity: SeverityName | None = None
+    enabled: bool | None = None
+
+
+class ChannelOut(BaseModel):
+    id: str
+    kind: NotifyKind
+    name: str
+    target_host: str | None = None  # the URL itself is a secret (Slack tokens live in the path) and is never returned
+    triggers: list[str]
+    min_severity: SeverityName
+    enabled: bool
+    last_status: str | None = None
+    last_error: str = ""
+    last_sent_at: datetime | None = None
+    created_at: datetime
+    secret: str | None = None  # signing key of a generic webhook; returned only when it is created or rotated
+
+
+class ChannelList(BaseModel):
+    email_available: bool
+    email_address: str | None = None  # where e-mail alerts go (the project owner)
+    channels: list[ChannelOut]
+
+
+class DeliveryOut(ORM):
+    id: str
+    scan_id: str | None = None
+    event: str
+    reasons: list[str]
+    status: str
+    http_status: int | None = None
+    error: str = ""
+    created_at: datetime

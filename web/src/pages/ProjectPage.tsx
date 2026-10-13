@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import type { Project, ProjectSettings, Severity } from "@/api/types";
+import { NotificationsCard } from "@/components/project/NotificationsCard";
 import { RepositoryCard, ScanRepositoryButton } from "@/components/project/RepositoryCard";
 import { UploadCard } from "@/components/project/UploadCard";
 import { SeverityBar } from "@/components/charts/SeverityBar";
@@ -158,6 +159,7 @@ function SettingsTab({ project }: { project: Project }) {
   return (
     <div className="settings">
       <RepositoryCard projectId={project.id} />
+      <NotificationsCard projectId={project.id} />
       <section className="card card--pad settings-form">
         <h2>General</h2>
         <Field label="Name" htmlFor="s-name">

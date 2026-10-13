@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Alerts: a project can notify Slack-compatible webhooks, a signed generic webhook (HMAC-SHA256) or its owner by e-mail when a
+  scan brings **new findings** at or above a severity, the **grade drops**, or a **scan fails** (the first scan is a baseline).
+  Channels have a test button and a delivery log. Delivery is hardened: public hosts only, the request is pinned to the
+  validated IP (no DNS rebinding), no redirects, one retry, an hourly cap, escaped Slack/e-mail content, secrets and URLs never
+  returned. Migration `0004_notifications`. The URL-safety code is now shared with the Git integration (`netguard`)
+- Fix: projects fed from Git are full scans - they now get a latest scan, grade, dashboard entry, and new/fixed deltas
 - Git integration: a project can be connected to a public repository (`PUT /api/projects/{id}/repository`), scanned on demand
   (`POST …/scans/repository`) and scanned automatically by GitHub / GitLab push webhooks (`POST /api/webhooks/{project_id}`,
   HMAC-SHA256 or token verified before the payload is read). Scans record the branch and commit. Cloning is hardened: https

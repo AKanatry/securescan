@@ -53,6 +53,12 @@ All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is 
 | `MAX_ACTIVE_SCANS_PER_PROJECT` | `5` | queued + running scans per project; further requests and webhooks get `429` |
 | `WEBHOOK_RATE_LIMIT` / `WEBHOOK_RATE_WINDOW_SECONDS` | `30` / `60` | deliveries per window per project |
 | `PUBLIC_BASE_URL` | – | e.g. `https://securescan.example.com`; used to show the full webhook URL |
+| `NOTIFY_ENABLED` | `true` | switch alert delivery off for the whole server |
+| `NOTIFY_ALLOWED_HOSTS` | – (any public host) | comma-separated allow-list for webhook targets, e.g. `hooks.slack.com` - **recommended in production** |
+| `NOTIFY_ALLOW_PRIVATE_HOSTS` / `NOTIFY_ALLOW_INSECURE_HTTP` | `false` | allow loopback/private targets (an internal chat server) and `http://`; each weakens the SSRF controls |
+| `NOTIFY_TIMEOUT_SECONDS` / `NOTIFY_RETRY_DELAY_SECONDS` | `10` / `2` | per request; one retry after a network error or HTTP 5xx |
+| `NOTIFY_MAX_PER_HOUR` / `NOTIFY_MAX_CHANNELS_PER_PROJECT` | `20` / `10` | deliveries per channel per hour (more are logged as skipped); channels per project |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_STARTTLS` / `SMTP_FROM` | – / `587` / – / – / `true` / `securescan@localhost` | e-mail alerts; with no host, e-mail channels cannot be created. Port 465 uses implicit TLS |
 | `SOURCE_RETENTION_DAYS` | `30` | sources older than this are deleted at start-up (the code viewer then says so) |
 | `AI_PROVIDER` | `offline` | `offline` or `anthropic` |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | – / `claude-opus-5-5` | credentials and model for the AI provider |
@@ -114,6 +120,23 @@ scan, labelled `branch@abc1234 (push)`; repeated deliveries of one commit are sc
 
 Private repositories are not supported (the server stores no Git credentials). Behind a reverse proxy, make sure the
 proxy forwards the raw request body unchanged - the signature covers its exact bytes.
+
+## Alerts
+
+A project can have up to ten channels (project **Settings → Alerts**, or the `/notifications` API):
+
+| Channel | Delivery |
+|---|---|
+| **Slack** | a message to an incoming-webhook URL (Mattermost and other Slack-compatible endpoints work too) |
+| **Webhook** | JSON `POST` with `X-SecureScan-Event`, `X-SecureScan-Delivery` and `X-SecureScan-Signature: sha256=<HMAC of the body with the channel's secret>` |
+| **E-mail** | to the project owner's account address only (never to arbitrary recipients), through the server's SMTP settings |
+
+Triggers per channel: **new findings** at or above a chosen severity (issues the previous full scan did not have and nobody has
+triaged away), **grade drops**, **scan fails**. The first full scan of a project is a baseline and sends nothing. Alerts
+fire for uploads and Git scans alike. Each channel has a **Test** button and a log of its last 50 deliveries (status, HTTP
+code, a short error - never the response body); a channel that exceeds `NOTIFY_MAX_PER_HOUR` logs the rest as skipped.
+
+Verify a webhook in your receiver by recomputing `HMAC-SHA256(secret, raw body)` and comparing in constant time.
 
 ## Scaling and limits
 

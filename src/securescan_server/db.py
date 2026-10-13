@@ -42,6 +42,9 @@ def make_engine(url: str) -> Engine:
     kwargs: dict = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        # An in-memory database shares ONE connection between all threads, so one thread's rollback/close can discard
+        # another thread's uncommitted work. Fine for single-threaded scripts; the API, the scan workers and the
+        # notifier are multi-threaded, so tests and deployments must use a file (or PostgreSQL).
         if ":memory:" in url or url == "sqlite://":
             kwargs["poolclass"] = StaticPool
     engine = create_engine(url, **kwargs)

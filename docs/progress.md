@@ -66,7 +66,8 @@ taught something, and what is next. Dates are 2026.
 - [x] Git integration: connect a public repository, clone-and-scan, GitHub/GitLab push webhooks (SSRF-guarded)
 - [ ] Check runs / commit statuses back to the Git host, private repositories (stored credentials, GitHub App)
 - [ ] SSO (OIDC), per-project members and roles, per-tenant quotas
-- [ ] Trend alerts and notifications (Slack/e-mail)
+- [x] Trend alerts and notifications (Slack, signed webhook, e-mail): new findings, grade drops, failed scans
+- [ ] Scheduled digests, per-user notification preferences, Microsoft Teams / PagerDuty formats
 
 **Quality**
 - [ ] Independent labeling of the held-out set; larger corpora from real projects

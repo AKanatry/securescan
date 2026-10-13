@@ -39,6 +39,10 @@ production). All bodies are JSON except the scan upload (`multipart/form-data`) 
 | `POST /projects/{id}/repository/webhook-secret` | rotate the webhook secret (returned once) |
 | `POST /projects/{id}/scans/repository` | clone the repository (shallow) and scan it: `{branch?, audit?}` → `202`; `409` if none is connected, `429` when the project already has too many active scans |
 | `POST /webhooks/{project_id}` | **no bearer token**: GitHub (`X-Hub-Signature-256`, HMAC-SHA256 of the body) or GitLab (`X-Gitlab-Token`) push events. A push to the configured branch (or the repository's default branch) queues a scan; `ping` answers `pong`; other events, branches, tags, branch deletions and already-scanned commits are acknowledged and ignored |
+| `GET/POST /projects/{id}/notifications` | list alert channels (and whether e-mail is available) · add one: `{kind: slack\|webhook\|email, target, name, triggers[], min_severity}`. A webhook's signing `secret` is returned once; a URL is never returned, only its host |
+| `PATCH/DELETE /notifications/{id}` | change name, target, triggers, minimum severity, `enabled` · remove |
+| `POST /notifications/{id}/test` | send a test message now and return the delivery result (10 per minute per user) |
+| `POST /notifications/{id}/secret` · `GET /notifications/{id}/deliveries` | rotate a webhook's signing secret · the last 50 delivery attempts |
 | `GET /projects/{id}/fixed` | findings that disappeared, with first-seen/fixed timestamps |
 | `GET /scans/{id}` | status, stats, severity counts, grade, new/fixed deltas, diagnostics |
 | `POST /scans/{id}/cancel` · `DELETE /scans/{id}` | cancel a running scan · delete a finished one |

@@ -169,3 +169,44 @@ class TriageEvent(Base):
     to_status: Mapped[str] = mapped_column(String(20))
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class NotificationChannel(Base):
+    """Where a project's alerts go: a Slack-compatible webhook, a signed generic webhook, or e-mail to the owner."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # slack | webhook | email
+    name: Mapped[str] = mapped_column(String(80), default="")
+    target: Mapped[str] = mapped_column(String(500), default="")  # URL (empty for e-mail: the owner's address is used)
+    secret: Mapped[str | None] = mapped_column(String(64), nullable=True)  # HMAC key of generic webhooks
+    triggers: Mapped[list[Any]] = mapped_column(JSON, default=list)  # new_findings | grade_drop | scan_failed
+    min_severity: Mapped[int] = mapped_column(Integer, default=3)  # for new_findings
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_status: Mapped[str | None] = mapped_column(String(12), nullable=True)  # ok | failed | skipped
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    last_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    deliveries: Mapped[list[NotificationDelivery]] = relationship(back_populates="channel", cascade="all, delete-orphan")
+
+
+class NotificationDelivery(Base):
+    """One attempt to deliver an alert (the newest 50 per channel are kept)."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (Index("ix_deliveries_channel_created", "channel_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("notification_channels.id", ondelete="CASCADE"), index=True)
+    scan_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    event: Mapped[str] = mapped_column(String(20))  # scan.alert | scan.failed | test
+    reasons: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(12))  # ok | failed | skipped
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    channel: Mapped[NotificationChannel] = relationship(back_populates="deliveries")
