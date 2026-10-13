@@ -171,3 +171,6 @@
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; }
 .link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 920px) { .auth { grid-template-columns: 1fr; } .auth-hero { padding-block: 28px; gap: 20px; } .flow-art, .auth-points { display: none; } }
+.sso-btn { justify-content: center; gap: 10px; text-decoration: none; }
+.or-divider { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: 12.5px; }
+.or-divider::before, .or-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }

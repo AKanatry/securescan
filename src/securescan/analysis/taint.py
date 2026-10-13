@@ -263,7 +263,7 @@ class FunctionAnalyzer:
             facts: list[Taint] = []
             if not fn.is_module_body:
                 facts.append(Taint(PARAM, (PARAM, p.index), frozenset(), ()))
-            if h is not None and p.name != fn.self_name and p.name not in {"self", "cls"} and not p.injected:
+            if h is not None and h.certain and p.name != fn.self_name and p.name not in {"self", "cls"}                     and not p.injected:
                 real = self.handler_param_taint(p, h)
                 if real is not None:
                     facts = [real]

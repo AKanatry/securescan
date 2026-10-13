@@ -26,6 +26,12 @@ class Page(BaseModel, Generic[T]):
 
 
 # ---------------------------------------------------------------- auth
+class AuthConfig(BaseModel):
+    password_login: bool  # False: only single sign-on is accepted
+    registration_open: bool
+    sso: dict[str, Any]  # {"enabled": bool, "label": str, "login_url": str}
+
+
 class RegisterIn(BaseModel):
     email: str = Field(max_length=320)
     password: str = Field(max_length=256)

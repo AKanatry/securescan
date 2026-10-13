@@ -72,6 +72,9 @@ class HandlerInfo:
     route: str | None = None  # URL path pattern when it is declared in code or in an OpenAPI spec
     methods: list[str] = field(default_factory=list)  # HTTP methods ("GET", "POST", ...)
     auth: str = ""  # evidence that the handler enforces authentication ("@login_required", "calls token_validator()"...)
+    # False when the only evidence is a ``Request`` parameter: such a function may be a route, a dependency or a plain
+    # helper, so only the request object is a source and its other parameters are not assumed to be HTTP input
+    certain: bool = True
 
 
 @dataclass(slots=True, eq=False)
@@ -442,7 +445,7 @@ def _detect_handler_kind(fn: FuncInfo, spec: TaintSpec) -> HandlerInfo | None:
     for p in fn.params:
         for fw, anns in hs.request_annotations.items():
             if p.annotation in anns and fw in {"starlette", "aiohttp"} and fn.cls is None:
-                return HandlerInfo(kind="fastapi" if fw == "starlette" else "aiohttp")
+                return HandlerInfo(kind="fastapi" if fw == "starlette" else "aiohttp", certain=False)
     return None
 
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Engine: a function recognised as a handler only because it takes a `Request` parameter (it may be a route, a dependency or a plain
+  helper) no longer has its *other* parameters treated as HTTP input - the request object remains the source; decorated routes are
+  unaffected. The open-redirect guard model accepts `startswith(("//", "/\\"))` (browsers treat a leading `/\` like `//`). Both came
+  from the project's own scan flagging the new SSO code; benchmarks and the stdlib results are unchanged
+- Single sign-on: OpenID Connect (authorization code + PKCE) with any provider that publishes discovery - Okta, Entra ID, Google,
+  Keycloak, Auth0 and so on. ID tokens are verified (signature against the provider's keys with an asymmetric-only algorithm
+  allow-list, issuer, audience/azp, expiry, nonce), state is bound to the browser by a signed cookie, accounts are matched by
+  provider subject, and linking to an existing password account requires a verified e-mail and **discards that account's password
+  and sessions**. Options: e-mail domain allow-list, auto-create or invite-only, admin e-mails, `PASSWORD_LOGIN_ENABLED=false` for
+  SSO-only. The sign-in page shows the SSO button and explains failures. Migration `0006_oidc_identity`; `pyjwt[crypto]`
+  (cryptography) is now a dependency
 - Teams: a project can be shared with other accounts by e-mail with a role - **viewer** (read), **developer** (+ scan, triage, AI),
   **maintainer** (+ settings, repository, alerts, members, delete scans) - the creator stays **owner**. All access checks now go
   through one function that distinguishes "no access" (404) from "role too low" (403). Shared projects appear in the project

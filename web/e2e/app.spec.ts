@@ -104,6 +104,7 @@ test("keyboard navigation in the findings list", async ({ page }) => {
   await page.locator("h2", { hasText: "e2e-project" }).click();
   await page.getByRole("link", { name: /Latest findings/ }).click();
   await expect(page.locator(".finding-row").first()).toBeVisible();
+  await page.waitForLoadState("networkidle"); // the list's key handler is attached once its data has settled
   await page.keyboard.press("j");
   const first = page.locator(".finding-row").first();
   await expect(first).toHaveAttribute("aria-selected", "true");
@@ -172,6 +173,52 @@ test("command palette navigates", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/rules$/);
   await expect(page.getByRole("heading", { name: "Rules" })).toBeVisible();
+});
+
+test("single sign-on: a real browser round trip through the identity provider", async ({ page, request }) => {
+  const IDP = `http://127.0.0.1:${process.env.E2E_IDP_PORT ?? 8125}`;
+  await request.post(`${IDP}/control`, { data: { mode: "ok", email: "sso.user@example.com", sub: "sso-user-1", name: "Sam SSO" } });
+
+  // the button comes from the server's configuration
+  await page.goto("/login");
+  const button = page.getByRole("link", { name: "Sign in with E2E IdP" });
+  await expect(button).toBeVisible();
+
+  // provider -> back to the app: the state cookie survives the cross-site redirect, and the session starts
+  await button.click();
+  await expect(page.getByRole("button", { name: /Account menu/ })).toBeVisible();
+  await page.getByRole("button", { name: /Account menu/ }).click();
+  await expect(page.getByText("sso.user@example.com")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // the new account is an ordinary user, not an admin, and the API accepts the session
+  const me = await page.evaluate(async () => {
+    const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "securescan" } });
+    const body = await r.json();
+    return { email: body.user.email, role: body.user.role };
+  });
+  expect(me).toEqual({ email: "sso.user@example.com", role: "user" });
+
+  // signing out and in again finds the same account
+  await signOut(page);
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Sign in with E2E IdP" }).click();
+  await expect(page.getByRole("button", { name: /Account menu/ })).toBeVisible();
+  const again = await page.evaluate(async () => {
+    const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "securescan" } });
+    return (await r.json()).user.id;
+  });
+  expect(again).toBeTruthy();
+  await signOut(page);
+
+  // a provider that does not vouch for the e-mail address is refused, with an explanation and no session
+  await request.post(`${IDP}/control`, { data: { mode: "unverified", email: "someone.else@example.com", sub: "sso-user-2" } });
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Sign in with E2E IdP" }).click();
+  await expect(page).toHaveURL(/\/login\?sso_error=email_unverified/);
+  await expect(page.getByRole("alert")).toContainText("not verified your e-mail");
+  await expect(page.getByRole("button", { name: /Account menu/ })).toHaveCount(0);
+  await request.post(`${IDP}/control`, { data: { mode: "ok", email: "sso.user@example.com", sub: "sso-user-1" } });
 });
 
 test("sharing: a viewer sees the project read-only, and can leave it", async ({ page, request }) => {

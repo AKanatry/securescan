@@ -29,6 +29,19 @@ class Settings(BaseSettings):
     login_rate_limit: int = 10  # attempts ...
     login_rate_window_seconds: int = 60  # ... per window per client
 
+    # --- single sign-on (OpenID Connect, authorization-code flow with PKCE); enabled when an issuer is set
+    oidc_issuer: str = ""  # e.g. https://accounts.example.com or https://login.microsoftonline.com/<tenant>/v2.0
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_scopes: str = "openid email profile"
+    oidc_button_label: str = "Sign in with SSO"
+    oidc_allowed_email_domains: Annotated[list[str], NoDecode] = Field(default_factory=list)  # empty: any
+    oidc_auto_create_users: bool = True  # create an account on first SSO sign-in (else it must exist)
+    oidc_link_existing_accounts: bool = True  # attach SSO to a password account with the same verified e-mail
+    oidc_admin_emails: Annotated[list[str], NoDecode] = Field(default_factory=list)  # promoted to admin at sign-in
+    oidc_allow_insecure_http: bool = False  # http:// identity provider (development only)
+    password_login_enabled: bool = True  # False: SSO is the only way in (password login and registration refuse)
+
     # --- HTTP
     # accepts a comma-separated string from the environment (NoDecode stops pydantic-settings expecting JSON)
     cors_origins: Annotated[list[str], NoDecode] = Field(
@@ -90,12 +103,17 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
     metrics_token: str = ""  # when set, /metrics requires `Authorization: Bearer <token>`
 
-    @field_validator("cors_origins", "git_allowed_hosts", "notify_allowed_hosts", mode="before")
+    @field_validator("cors_origins", "git_allowed_hosts", "notify_allowed_hosts", "oidc_allowed_email_domains",
+                     "oidc_admin_emails", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
         if isinstance(v, str):
             return [x.strip() for x in v.split(",") if x.strip()]
         return v
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id)
 
     @property
     def is_production(self) -> bool:

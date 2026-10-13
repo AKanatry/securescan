@@ -1,8 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, Eye, EyeOff, GitBranch, Lock, ScanSearch, Sparkles } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ArrowRight, Eye, EyeOff, GitBranch, KeyRound, Lock, ScanSearch, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Navigate, useLocation } from "react-router-dom";
-import { ApiError } from "@/api/client";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { api, ApiError } from "@/api/client";
+import type { AuthConfig } from "@/api/types";
 import { Logo } from "@/components/brand/Logo";
 import { Field, Spinner } from "@/components/ui/primitives";
 import { useAuth } from "@/context/auth";
@@ -33,6 +34,23 @@ function FlowIllustration() {
   );
 }
 
+const DEFAULT_CONFIG: AuthConfig = { password_login: true, registration_open: true, sso: { enabled: false, label: "", login_url: "" } };
+
+/** What the user is told when single sign-on fails: the codes come from the server; details stay in its log. */
+const SSO_ERRORS: Record<string, string> = {
+  invalid_state: "The sign-in attempt expired or did not start in this browser. Please try again.",
+  idp_error: "Your identity provider declined the sign-in.",
+  token_exchange_failed: "The identity provider could not complete the sign-in. Please try again.",
+  invalid_token: "The identity provider's answer could not be verified.",
+  email_unverified: "Your identity provider has not verified your e-mail address.",
+  domain_not_allowed: "Your e-mail domain is not allowed to sign in here.",
+  no_account: "There is no account for you here yet. Ask an administrator to invite you.",
+  account_disabled: "This account has been deactivated.",
+  account_exists: "An account with your e-mail already exists and cannot be linked to single sign-on.",
+  account_conflict: "Your e-mail is already linked to a different single sign-on identity.",
+  sso_unavailable: "Single sign-on is temporarily unavailable.",
+};
+
 export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "register" }) {
   const { user, loading, login, register } = useAuth();
   const loc = useLocation() as { state?: { from?: string } };
@@ -41,6 +59,13 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [show, setShow] = useState(false);
+  const [params] = useSearchParams();
+  const cfgQ = useQuery({ queryKey: ["auth-config"], queryFn: api.authConfig, staleTime: 60_000, retry: false });
+  const cfg = cfgQ.data ?? DEFAULT_CONFIG;
+  const ssoCode = params.get("sso_error");
+  const ssoError = ssoCode ? (SSO_ERRORS[ssoCode] ?? "Single sign-on failed. Please try again.") : null;
+  const returnTo = loc.state?.from && loc.state.from.startsWith("/") ? loc.state.from : "/";
+  const ssoHref = `${cfg.sso.login_url}?return_to=${encodeURIComponent(returnTo)}`;
 
   const m = useMutation({
     mutationFn: () => (mode === "login" ? login(email, password) : register(email, password, name)),
@@ -85,13 +110,26 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
             {mode === "login" ? "Sign in to review your latest scans." : "The first account becomes the administrator."}
           </p>
 
-          {err && (
+          {(err || ssoError) && (
             <div className="alert alert--danger" role="alert">
               <Lock aria-hidden />
-              <div>{err.message}</div>
+              <div>{err ? err.message : ssoError}</div>
             </div>
           )}
 
+          {cfg.sso.enabled && (
+            <a className="btn btn--block sso-btn" href={ssoHref}>
+              <KeyRound aria-hidden /> {cfg.sso.label || "Sign in with SSO"}
+            </a>
+          )}
+          {cfg.sso.enabled && cfg.password_login && (
+            <div className="or-divider" role="separator">
+              <span>or use a password</span>
+            </div>
+          )}
+
+          {cfg.password_login && (
+            <>
           {mode === "register" && (
             <Field label="Name" htmlFor="name" error={fieldErr("display_name")}>
               <input id="name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={120} />
@@ -134,6 +172,7 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
             {!m.isPending && <ArrowRight />}
           </button>
 
+          {cfg.registration_open && (
           <p className="auth-switch">
             {mode === "login" ? "New to SecureScan?" : "Already have an account?"}{" "}
             <button
@@ -147,6 +186,9 @@ export function AuthPage({ initialMode = "login" }: { initialMode?: "login" | "r
               {mode === "login" ? "Create an account" : "Sign in"}
             </button>
           </p>
+          )}
+            </>
+          )}
         </form>
       </section>
     </div>

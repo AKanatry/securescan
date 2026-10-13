@@ -28,6 +28,9 @@ production). All bodies are JSON except the scan upload (`multipart/form-data`) 
 |---|---|
 | `POST /auth/register` | create an account (the very first account becomes admin); returns a token pair |
 | `POST /auth/login` | sign in |
+| `GET /auth/config` | public: whether password sign-in / registration are on, and the single sign-on button (`sso.enabled`, `label`, `login_url`) |
+| `GET /auth/oidc/login?return_to=/path` | start single sign-on: `302` to the identity provider (sets the short-lived `ss_oidc` state cookie); only a relative `return_to` is honoured |
+| `GET /auth/oidc/callback` | where the provider sends the browser back: verifies state and the ID token, then `302` to `return_to` with the normal refresh cookie set - or to `/login?sso_error=<code>` |
 | `POST /auth/refresh` | rotate the refresh cookie, return a new access token |
 | `POST /auth/logout` | revoke the refresh token |
 | `GET /auth/me` | current user |

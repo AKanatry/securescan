@@ -192,6 +192,7 @@ respects sanitizers (`bleach.clean`, `escape`, ...).
 | Parameter-only flows with no known caller (`def load(self, table): ...execute(...)`) | reported only in `--audit` (low confidence) |
 | Templates | only Jinja2/Django syntax, only when the template name is a string literal and the context can be read statically; template inheritance blocks, custom tags/filters that mark output safe (`mark_safe` inside a tag), `{% include variable %}`, and values written inside `<script>` without `|tojson` are not modelled. `mark_safe`/`Markup` calls in Python are |
 | Custom validators the engine cannot see (`if not is_valid(x): abort()`) | treated as no validation → potential false positive |
+| Open-redirect guards | `not v.startswith("/") or v.startswith("//")` is accepted as making `v` a same-host path; browsers also treat a leading `/\` as protocol-relative, so a check that rejects only `//` is a false negative (a tuple such as `("//", "/\\")` is the complete form and is recognised) |
 | Equality and containment against non-literals (`candidate != base`, `name in ALLOWED`) | accepted as a guard only while the other operand is a plain variable path carrying no attacker-controlled data at that point; a parameter counts as trusted (the caller's data is not known inside the callee), so `check(user_a, user_b)` can be a false negative |
 | Languages other than Python | not supported |
 | Soundness | this is a bug *finder* (high precision, deliberately incomplete), not a verifier |

@@ -66,7 +66,8 @@ taught something, and what is next. Dates are 2026.
 - [x] Git integration: connect a public repository, clone-and-scan, GitHub/GitLab push webhooks (SSRF-guarded)
 - [ ] Check runs / commit statuses back to the Git host, private repositories (stored credentials, GitHub App)
 - [x] Per-project members and roles (viewer / developer / maintainer / owner), per-tenant quotas
-- [ ] SSO (OIDC) sign-in; ownership transfer; invitations for people without an account yet; per-organisation tenants
+- [x] SSO (OpenID Connect, authorization code + PKCE): account linking, domain allow-list, optional SSO-only mode
+- [ ] SAML, group/role mapping from the provider, provider-initiated logout, ownership transfer, invitations for people without an account yet, per-organisation tenants
 - [x] Trend alerts and notifications (Slack, signed webhook, e-mail): new findings, grade drops, failed scans
 - [ ] Scheduled digests, per-user notification preferences, Microsoft Teams / PagerDuty formats
 

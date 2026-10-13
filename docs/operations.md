@@ -37,6 +37,13 @@ All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is 
 | `DATABASE_URL` | `sqlite:///./data/securescan.db` | any SQLAlchemy URL; use `postgresql+psycopg://…` in production |
 | `AUTO_CREATE_SCHEMA` | `true` | create tables on start-up (development). Set `false` in production and use Alembic |
 | `DATA_DIR` | `./data` | uploaded/extracted sources live in `<DATA_DIR>/sources/<scan-id>` |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OpenID Connect single sign-on is on when issuer and client id are set (see [Single sign-on](#single-sign-on-openid-connect)) |
+| `OIDC_SCOPES` / `OIDC_BUTTON_LABEL` | `openid email profile` / `Sign in with SSO` | requested scopes; text of the sign-in button |
+| `OIDC_ALLOWED_EMAIL_DOMAINS` | – (any) | comma-separated; e.g. `example.com` |
+| `OIDC_AUTO_CREATE_USERS` / `OIDC_LINK_EXISTING_ACCOUNTS` | `true` / `true` | create an account on first sign-in; attach SSO to a password account with the same *verified* e-mail |
+| `OIDC_ADMIN_EMAILS` | – | comma-separated; promoted to admin at sign-in (never demoted) |
+| `PASSWORD_LOGIN_ENABLED` | `true` | `false`: password sign-in and registration refuse; SSO is the only way in |
+| `OIDC_ALLOW_INSECURE_HTTP` | `false` | allow an `http://` provider (development only) |
 | `ACCESS_TOKEN_MINUTES` / `REFRESH_TOKEN_DAYS` | `30` / `7` | token lifetimes |
 | `REGISTRATION_OPEN` | `true` | allow sign-ups (the very first account is always allowed) |
 | `COOKIE_SECURE` | production: `true` | `Secure` flag of the refresh cookie |
@@ -110,6 +117,44 @@ failed logins spike.
 
 `alembic upgrade head` runs automatically in the container entrypoint. Migrations are tested to match the ORM models
 (`tests/server/test_migrations.py`). Roll back one revision with `alembic downgrade -1`.
+
+## Single sign-on (OpenID Connect)
+
+SecureScan can delegate sign-in to any OpenID Connect provider (Okta, Microsoft Entra ID, Google, Keycloak, Auth0, ...)
+using the authorization-code flow with PKCE.
+
+1. Register a **confidential web application** with your provider. Redirect URI:
+   `https://<your host>/api/auth/oidc/callback` (it must match `SECURESCAN_PUBLIC_BASE_URL` + that path exactly).
+   Scopes: `openid email profile`. Note the client id and secret.
+2. Configure the server:
+
+```
+SECURESCAN_PUBLIC_BASE_URL=https://securescan.example.com
+SECURESCAN_OIDC_ISSUER=https://login.example.com          # the URL that serves /.well-known/openid-configuration
+SECURESCAN_OIDC_CLIENT_ID=...
+SECURESCAN_OIDC_CLIENT_SECRET=...
+SECURESCAN_OIDC_ALLOWED_EMAIL_DOMAINS=example.com          # recommended
+SECURESCAN_OIDC_BUTTON_LABEL="Sign in with Example"
+```
+
+Issuer examples: Google `https://accounts.google.com`; Entra ID `https://login.microsoftonline.com/<tenant-id>/v2.0`;
+Keycloak `https://<host>/realms/<realm>`; Okta `https://<org>.okta.com`. In production the server refuses to start with
+SSO enabled and no `PUBLIC_BASE_URL`, or with a non-https issuer.
+
+How accounts work: a person is identified by the provider's stable subject (`sub`), **not** by e-mail, so an address change at
+the provider does not create a second account. The first sign-in creates an account (an ordinary user; the very first
+account on a server becomes admin) unless `OIDC_AUTO_CREATE_USERS=false`, in which case an account must exist already. If a
+**password account with the same verified e-mail** exists it is linked, **its password is discarded and its sessions are
+revoked** (someone else may have registered that address with a password of their own); set
+`OIDC_LINK_EXISTING_ACCOUNTS=false` to refuse instead. The provider must report `email_verified: true`.
+
+To make SSO mandatory set `SECURESCAN_PASSWORD_LOGIN_ENABLED=false`: password login and registration then return `403`, and the
+sign-in page shows only the SSO button. Keep at least one SSO user in `OIDC_ADMIN_EMAILS` (or let the first SSO user become
+admin) so someone can administer the server.
+
+When a sign-in fails the user sees a short reason (for example "your e-mail domain is not allowed"); the details, which never
+contain tokens or secrets, are in the server log under `securescan.sso`. Sign-outs are local: the SecureScan session ends, the
+session at the provider does not.
 
 ## Teams and quotas
 

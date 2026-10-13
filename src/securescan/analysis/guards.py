@@ -228,8 +228,8 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
             if lit.value in {"//", "/\\"} and not polarity:
                 return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
         if key and isinstance(lit, ast.Tuple) and not polarity and lit.elts and all(
-                isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith("//")
-                for e in lit.elts):
+                isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith(("//", "/\\"))
+                for e in lit.elts):  # browsers treat a leading "/\" like "//"
             return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
     qn0 = ctx.qualify(func)
     if qn0.rsplit(".", 1)[-1] in {"url_has_allowed_host_and_scheme", "is_safe_url", "is_safe_redirect_url"}             and polarity and test.args:

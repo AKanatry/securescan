@@ -33,6 +33,11 @@ def _issue(ctx: AppContext, db: Session, user: User, response: Response) -> Toke
     return TokenOut(access_token=access, expires_in=ttl, user=UserOut.model_validate(user))
 
 
+def _require_password_login(ctx: AppContext) -> None:
+    if not ctx.settings.password_login_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "password sign-in is disabled on this server; use single sign-on")
+
+
 def _throttle(ctx: AppContext, request: Request, scope: str, extra: str = "") -> None:
     ok, retry = ctx.limiter.check(f"{scope}:{client_key(request, ctx)}:{extra}", ctx.settings.login_rate_limit,
                                   ctx.settings.login_rate_window_seconds)
@@ -44,6 +49,7 @@ def _throttle(ctx: AppContext, request: Request, scope: str, extra: str = "") ->
 @router.post("/register", response_model=TokenOut, status_code=201)
 def register(body: RegisterIn, request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
              db: Session = Depends(get_session, scope="function")) -> TokenOut:
+    _require_password_login(ctx)
     if not ctx.settings.registration_open and db.scalar(select(func.count()).select_from(User)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "registration is closed")
     _throttle(ctx, request, "register")
@@ -64,6 +70,7 @@ def register(body: RegisterIn, request: Request, response: Response, ctx: AppCon
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, response: Response, ctx: AppContext = Depends(get_ctx),
           db: Session = Depends(get_session, scope="function")) -> TokenOut:
+    _require_password_login(ctx)
     email = body.email.strip().lower()
     _throttle(ctx, request, "login", email)
     user = db.scalar(select(User).where(User.email == email))

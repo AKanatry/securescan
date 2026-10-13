@@ -23,6 +23,7 @@ from securescan_server.db import Database
 from securescan_server.deps import AppContext
 from securescan_server.logging_setup import configure_logging, request_id_var
 from securescan_server.notify import Notifier
+from securescan_server.oidc import OidcClient
 from securescan_server.routes import (
     auth,
     findings,
@@ -32,6 +33,7 @@ from securescan_server.routes import (
     projects,
     repository,
     scans,
+    sso,
     webhooks,
 )
 from securescan_server.security import TokenService
@@ -59,10 +61,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.database_url)
     tokens = TokenService(settings.ensure_secret(), settings.access_token_minutes, settings.refresh_token_days)
     executor = ScanExecutor(db, settings)
+    if settings.oidc_enabled:
+        if not settings.oidc_issuer.startswith("https://") and not (
+                settings.oidc_allow_insecure_http and settings.oidc_issuer.startswith("http://")):
+            raise RuntimeError("SECURESCAN_OIDC_ISSUER must be an https:// URL")
+        if settings.is_production and not settings.public_base_url:
+            raise RuntimeError("SECURESCAN_PUBLIC_BASE_URL must be set to use single sign-on in production "
+                               "(it builds the redirect URI registered with the identity provider)")
+    oidc_client = OidcClient(settings) if settings.oidc_enabled else None
     notifier = Notifier(db, settings)
     executor.on_finished = notifier.scan_finished
     ctx = AppContext(settings=settings, db=db, tokens=tokens, executor=executor, explainer=build_explainer(settings),
-                     notifier=notifier)
+                     notifier=notifier, oidc=oidc_client)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -157,7 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.exception("unhandled error: %s", type(exc).__name__)
         return error(500, "internal_error", "an unexpected error occurred")
 
-    for module in (auth, projects, members, repository, notifications, scans, findings, misc, webhooks):
+    for module in (auth, sso, projects, members, repository, notifications, scans, findings, misc, webhooks):
         app.include_router(module.router)
 
     _mount_spa(app, settings.web_dist)

@@ -8,6 +8,7 @@ import type {
   Project,
   ProjectSettings,
   Repository,
+  AuthConfig,
   ChannelKind,
   Member,
   MemberList,
@@ -158,6 +159,7 @@ export const api = {
   logout: () =>
     fetch("/api/auth/logout", { method: "POST", headers: { "X-Requested-With": "securescan" } }).then(() => undefined),
   me: () => request<User>("GET", "/api/auth/me"),
+  authConfig: () => request<AuthConfig>("GET", "/api/auth/config", { auth: false }),
 
   // projects
   projects: () => request<Project[]>("GET", "/api/projects"),

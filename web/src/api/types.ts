@@ -65,6 +65,13 @@ export interface Repository {
   webhook_secret: string | null;
 }
 
+export interface AuthConfig {
+  /** false when only single sign-on is accepted */
+  password_login: boolean;
+  registration_open: boolean;
+  sso: { enabled: boolean; label: string; login_url: string };
+}
+
 export type Role = "viewer" | "developer" | "maintainer" | "owner";
 
 export interface Member {

@@ -85,6 +85,12 @@ class TokenService:
         exp = now + self.refresh_ttl
         return self._encode({"sub": user_id, "typ": "refresh", "iat": now, "exp": exp, "jti": jti}), jti, exp
 
+    def sign_state(self, claims: dict[str, Any], minutes: int = 10) -> str:
+        """A short-lived signed blob for a browser round trip (the OIDC state cookie)."""
+        now = utcnow()
+        return self._encode({**claims, "sub": "oidc", "typ": "oidc_state", "iat": now,
+                             "exp": now + timedelta(minutes=minutes), "jti": secrets.token_hex(8)})
+
     def decode(self, token: str, expected_type: str) -> dict[str, Any]:
         try:
             claims = jwt.decode(token, self.secret, algorithms=[self.ALGORITHM],

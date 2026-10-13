@@ -22,6 +22,7 @@ def new_id() -> str:
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_user_oidc_identity"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
@@ -31,6 +32,8 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(300), nullable=True)  # set when the account signs in with SSO
+    oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     projects: Mapped[list[Project]] = relationship(back_populates="owner", cascade="all, delete-orphan")
 
