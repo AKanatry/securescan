@@ -40,7 +40,7 @@ constructs, not that it generalises. It is kept as a regression gate (`check_thr
 
 Written afterwards, in a different style (five multi-function services: a FastAPI webhook service, a Django blog, a data
 pipeline/CLI, an auth service, a file API) plus a file of deliberately hard constructs. 54 labeled lines originally; 7 more were added with the template analysis
-(see ⁴), for 61 now.
+(see ⁴) and 4 with the callback support (see ⁵), for 65 now.
 
 | Run | TP | FP | FN | Precision | Recall | F1 |
 |---|--:|--:|--:|--:|--:|--:|
@@ -48,9 +48,10 @@ pipeline/CLI, an auth service, a file API) plus a file of deliberately hard cons
 | SecureScan - after fixing what the run revealed¹ | 47 | 1 | 7 | 0.98 | 0.87 | 0.92 |
 | SecureScan - after resolving calls through callable values² | 50 | 1 | 4 | 0.98 | 0.93 | 0.95 |
 | SecureScan - after modelling equality and containment guards against variables³ | 50 | 0 | 4 | **1.00** | **0.93** | **0.96** |
-| SecureScan - same engine, **61 lines** (adds the template cases)⁴ | 57 | 0 | 4 | 1.00 | 0.93 | 0.97 |
-| SecureScan - `--audit` (61 lines) | 60 | 14 | 1 | 0.81 | 0.98 | 0.89 |
-| Bandit (by CWE, 61 lines) | 27 | 20 | 34 | 0.57 | 0.44 | 0.50 |
+| SecureScan - same engine, 61 lines (adds the template cases)⁴ | 57 | 0 | 4 | 1.00 | 0.93 | 0.97 |
+| SecureScan - **65 lines** (adds the callback cases)⁵ | 61 | 0 | 4 | **1.00** | **0.94** | **0.97** |
+| SecureScan - `--audit` (65 lines) | 64 | 14 | 1 | 0.82 | 0.98 | 0.90 |
+| Bandit (by CWE, 65 lines) | 30 | 22 | 35 | 0.58 | 0.46 | 0.51 |
 
 ¹ The second row is *partially tuned* (I fixed the engine gaps the first run exposed: no-return calls such as `abort()`,
 open-redirect and `re.sub` idioms, closures and global state, hard-coded key literals, a decorator location bug), so it
@@ -76,6 +77,11 @@ variable). It therefore demonstrates behaviour and guards regressions; it is **n
 0.93 to 0.97 F1 must not be read as one. Bandit cannot read templates, so its recall drops on the same lines. The tuned corpus
 gained one label too: its SSTI demo uses a bare `jinja2.Environment()`, which is a real SS043 finding that had not been
 labeled.
+
+⁵ `benchmarks/holdout/callbacks_app.py` (threads, pools, `map`, a lambda capturing a tainted variable, plus quoted /
+constant / shadowed look-alikes) was written **after** the callback support, so like ⁴ it is regression coverage, not a blind
+measurement. Writing it exposed a labeling mistake of mine rather than an engine bug: a route returning `map(strip, values)`
+from request data is an XSS (user input echoed as HTML), and I had first labeled it clean.
 
 What is still missed in default mode (all documented in [analysis.md](analysis.md#8-known-limitations-by-design)):
 

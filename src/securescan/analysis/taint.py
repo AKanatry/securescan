@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from securescan.analysis.callbacks import callback_invocation
 from securescan.analysis.cfg import CFG, Bind, Edge, build_cfg
 from securescan.analysis.guards import NORMALIZED, GuardContext, guard_effects, regex_sub_sanitizes
 from securescan.analysis.lattice import (
@@ -166,6 +167,7 @@ class FunctionAnalyzer:
         self.global_writes: dict[str, TaintSet] = {}
         self.closure_acc: dict[str, TaintSet] = {}
         self._edge_cache: dict[int, list] = {}
+        self._synthetic: dict[int, ast.Call] = {}
         self._dispatch: dict[type, Callable[[Any, State], TaintSet]] = {
             ast.Name: self.ev_name, ast.Attribute: self.ev_attribute, ast.Subscript: self.ev_subscript,
             ast.Call: self.ev_call, ast.BinOp: self.ev_binop, ast.BoolOp: self.ev_boolop,
@@ -174,7 +176,7 @@ class FunctionAnalyzer:
             ast.Dict: self.ev_dict, ast.List: self.ev_union_children, ast.Tuple: self.ev_union_children,
             ast.Set: self.ev_union_children, ast.Starred: self.ev_union_children,
             ast.Await: self.ev_union_children, ast.NamedExpr: self.ev_namedexpr,
-            ast.Yield: self.ev_yield, ast.YieldFrom: self.ev_yield, ast.Lambda: self.ev_empty,
+            ast.Yield: self.ev_yield, ast.YieldFrom: self.ev_yield, ast.Lambda: self.ev_lambda,
             ast.Constant: self.ev_empty, ast.ListComp: self.ev_comp, ast.SetComp: self.ev_comp,
             ast.GeneratorExp: self.ev_comp, ast.DictComp: self.ev_comp, ast.Slice: self.ev_union_children,
         }
@@ -586,6 +588,65 @@ class FunctionAnalyzer:
 
     # ------------------------------------------------------------------ calls
     def ev_call(self, node: ast.Call, st: State) -> TaintSet:
+        result = self.ev_plain_call(node, st)
+        expanded = self.project.expand_call(node, self.fn)
+        invocation = callback_invocation(expanded, self.q.qualify(expanded.func))
+        if invocation is None:
+            return result
+        return ts_union(result, self.ev_callback(expanded, *invocation, st))
+
+    def ev_callback(self, node: ast.Call, target: ast.expr, args: list[ast.expr], keywords: list[ast.keyword],
+                    st: State) -> TaintSet:
+        """``pool.submit(f, x)`` / ``Thread(target=f, args=(x,))`` / ``map(f, xs)`` call ``f`` with those arguments."""
+        if isinstance(target, ast.Lambda):
+            return self.call_lambda(target, args, keywords, st)
+        call = self._synthetic.get(id(node))
+        if call is None:
+            call = ast.Call(func=target, args=args, keywords=keywords)
+            ast.copy_location(call, node)
+            self._synthetic[id(node)] = call
+        result = self.ev(call, st)
+        # the result of a callable we cannot see says nothing about what it returns
+        return result if self.project.resolve_call(target, self.fn) is not None else EMPTY
+
+    def ev_lambda(self, node: ast.Lambda, st: State) -> TaintSet:
+        """Evaluate the body once with its parameters untainted: variables it captures can still reach sinks."""
+        self.call_lambda(node, [], [], st)
+        return EMPTY
+
+    def call_lambda(self, lam: ast.Lambda, args: list[ast.expr], keywords: list[ast.keyword], st: State) -> TaintSet:
+        a = lam.args
+        positional = [p.arg for p in (*a.posonlyargs, *a.args)]
+        names = [*positional, *(p.arg for p in a.kwonlyargs)]
+        inner: State = dict(st)
+        for name in (*names, *(p.arg for p in (a.vararg, a.kwarg) if p is not None)):
+            inner.pop(name, None)  # a parameter shadows the enclosing variable of the same name
+        star = EMPTY
+        index = 0
+        for arg in args:
+            if isinstance(arg, ast.Starred):
+                star = ts_union(star, self.ev(arg.value, st))
+                continue
+            ts = self.ev(arg, st)
+            if index < len(positional):
+                if ts:
+                    inner[positional[index]] = ts
+                index += 1
+            elif a.vararg is not None and ts:
+                inner[a.vararg.arg] = ts_union(inner.get(a.vararg.arg, EMPTY), ts)
+        if star:
+            for name in (*positional[index:], *(p.arg for p in (a.vararg,) if p is not None)):
+                inner[name] = ts_union(inner.get(name, EMPTY), star)
+        for kw in keywords:
+            ts = self.ev(kw.value, st)
+            if not ts:
+                continue
+            targets = [kw.arg] if kw.arg in names else [a.kwarg.arg] if kw.arg and a.kwarg else                 names if kw.arg is None else []
+            for name in targets:
+                inner[name] = ts_union(inner.get(name, EMPTY), ts)
+        return self.ev(lam.body, inner)
+
+    def ev_plain_call(self, node: ast.Call, st: State) -> TaintSet:
         node = self.project.expand_call(node, self.fn)  # `f = os.system; f(x)` / `partial(g, a)(x)` see the real callee
         func = node.func
         q = self.q.qualify(func)

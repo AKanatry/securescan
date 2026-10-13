@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Engine: functions handed to other code are followed. `Thread(target=f, args=...)`, `Timer`, `Process`, `executor.submit` / `map`,
+  `loop.run_in_executor`, `pool.apply_async`, `asyncio.to_thread`, `atexit.register`, `map` / `filter` are evaluated as the call
+  `f(...)` they make, and lambda bodies are evaluated inline (parameters bound to the real arguments; a lambda given to an
+  unknown API still sees the variables it captures). Result propagation only for callables the engine can resolve
 - Templates: Jinja2 and Django templates are scanned with the Python code. A lexer finds what each template writes without
   escaping (`|safe`, `{% autoescape off %}`, with `for`/`set`/`with` aliases, macro parameters and `include`/`extends`
   handled), and the taint engine follows tainted values across `render_template` / Django `render` / `get_template().render` /

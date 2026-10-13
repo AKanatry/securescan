@@ -47,7 +47,8 @@ taught something, and what is next. Dates are 2026.
 **Engine**
 - [ ] Language-neutral IR; JavaScript/TypeScript front end
 - [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
-- [ ] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
+- [x] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
+- [ ] Callback registries (`HANDLERS[name] = fn` filled by decorators, event emitters)
 - [x] Equality/containment guards against non-constant trusted values
 - [x] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
 - [ ] Template inheritance blocks, custom template tags/filters, other engines (Mako, Tornado)

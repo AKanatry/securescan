@@ -1,5 +1,5 @@
 {
-  "truth": 61,
+  "truth": 65,
   "securescan": {
     "per_rule": {
       "SS001": {
@@ -11,12 +11,12 @@
         "f1": 0.667
       },
       "SS002": {
-        "tp": 13,
+        "tp": 16,
         "fp": 0,
         "fn": 2,
         "precision": 1.0,
-        "recall": 0.867,
-        "f1": 0.929
+        "recall": 0.889,
+        "f1": 0.941
       },
       "SS004": {
         "tp": 7,
@@ -35,7 +35,7 @@
         "f1": 1.0
       },
       "SS006": {
-        "tp": 8,
+        "tp": 9,
         "fp": 0,
         "fn": 0,
         "precision": 1.0,
@@ -196,12 +196,12 @@
       }
     },
     "overall": {
-      "tp": 57,
+      "tp": 61,
       "fp": 0,
       "fn": 4,
       "precision": 1.0,
-      "recall": 0.934,
-      "f1": 0.966
+      "recall": 0.938,
+      "f1": 0.968
     },
     "false_positives": [],
     "false_negatives": [
@@ -227,8 +227,8 @@
       ]
     ],
     "meta": {
-      "seconds": 0.246,
-      "loc": 834,
+      "seconds": 0.268,
+      "loc": 911,
       "diagnostics": []
     }
   },
@@ -243,12 +243,12 @@
         "f1": 0.889
       },
       "SS002": {
-        "tp": 14,
-        "fp": 12,
+        "tp": 17,
+        "fp": 14,
         "fn": 1,
-        "precision": 0.538,
-        "recall": 0.933,
-        "f1": 0.683
+        "precision": 0.548,
+        "recall": 0.944,
+        "f1": 0.694
       },
       "SS003": {
         "tp": 0,
@@ -277,10 +277,10 @@
       "SS006": {
         "tp": 1,
         "fp": 0,
-        "fn": 7,
+        "fn": 8,
         "precision": 1.0,
-        "recall": 0.125,
-        "f1": 0.222
+        "recall": 0.111,
+        "f1": 0.2
       },
       "SS007": {
         "tp": 0,
@@ -436,12 +436,12 @@
       }
     },
     "overall": {
-      "tp": 27,
-      "fp": 20,
-      "fn": 34,
-      "precision": 0.574,
-      "recall": 0.443,
-      "f1": 0.5
+      "tp": 30,
+      "fp": 22,
+      "fn": 35,
+      "precision": 0.577,
+      "recall": 0.462,
+      "f1": 0.513
     },
     "false_positives": [
       [
@@ -453,6 +453,16 @@
         "auth_service.py",
         96,
         "SS003"
+      ],
+      [
+        "callbacks_app.py",
+        4,
+        "SS002"
+      ],
+      [
+        "callbacks_app.py",
+        76,
+        "SS002"
       ],
       [
         "data_pipeline.py",
@@ -612,6 +622,11 @@
         "SS004"
       ],
       [
+        "callbacks_app.py",
+        65,
+        "SS006"
+      ],
+      [
         "data_pipeline.py",
         20,
         "SS025"
@@ -718,7 +733,7 @@
       ]
     ],
     "meta": {
-      "seconds": 0.844
+      "seconds": 0.877
     }
   }
 }
