@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     oidc_allow_insecure_http: bool = False  # http:// identity provider (development only)
     password_login_enabled: bool = True  # False: SSO is the only way in (password login and registration refuse)
 
+    # --- rate limiting across replicas (the default limiter lives in one process)
+    rate_limit_backend: Literal["memory", "database", "redis"] = "memory"
+    redis_url: str = ""  # redis://host:6379/0 for the redis backend
+    rate_limit_fail_open: bool = True  # if the shared store is down: allow requests (True) or refuse them (False)
+
     # --- HTTP
     # accepts a comma-separated string from the environment (NoDecode stops pydantic-settings expecting JSON)
     cors_origins: Annotated[list[str], NoDecode] = Field(
@@ -51,6 +56,14 @@ class Settings(BaseSettings):
     # --- scanning
     scan_mode: Literal["subprocess", "inline"] = "subprocess"
     scan_workers: int = 2
+    # local: this process runs scans (one replica). external: the API only enqueues; run `securescan-worker` processes
+    # (any number, any host sharing the database and the sources directory) to execute them.
+    scan_executor: Literal["local", "external"] = "local"
+    scan_lease_seconds: int = 60  # a running scan whose worker stops renewing this lease is considered lost
+    scan_max_attempts: int = 2  # a lost scan is requeued until it was started this many times, then failed
+    worker_poll_seconds: float = 1.0
+    worker_grace_seconds: int = 30  # on SIGTERM a worker finishes its scans for this long, then hands them back
+    worker_metrics_port: int = 0  # >0: expose Prometheus metrics of a worker process on this port
     scan_timeout_seconds: int = 300
     max_upload_mb: int = 25
     max_extracted_mb: int = 200

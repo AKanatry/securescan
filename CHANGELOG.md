@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Scale-out: scans can run in separate `securescan-worker` processes (`SECURESCAN_SCAN_EXECUTOR=external`) while any number of
+  API replicas only enqueue. The database is the queue: workers claim a scan with one conditional update, keep it with a
+  heartbeat lease, a reaper requeues the scans of dead workers (bounded attempts), results are written only by the current
+  owner, and cancellation is a database flag that reaches whichever process runs the scan. Graceful shutdown hands unfinished
+  scans back. `/metrics` reports `securescan_queue_depth` and `securescan_queue_oldest_seconds` from any replica
+- Rate limiting can be shared across replicas: `SECURESCAN_RATE_LIMIT_BACKEND=database|redis` (atomic two-bucket counters;
+  fails open by default). Compose gets a `scale` profile (workers + Redis), the image includes the `redis` extra, workers skip
+  migrations. Migration `0007_scan_queue`
 - Engine: a function recognised as a handler only because it takes a `Request` parameter (it may be a route, a dependency or a plain
   helper) no longer has its *other* parameters treated as HTTP input - the request object remains the source; decorated routes are
   unaffected. The open-redirect guard model accepts `startswith(("//", "/\\"))` (browsers treat a leading `/\` like `//`). Both came

@@ -33,11 +33,55 @@ services:
       SECURESCAN_AI_PROVIDER: ${SECURESCAN_AI_PROVIDER:-offline} # offline | anthropic
       SECURESCAN_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       SECURESCAN_CORS_ORIGINS: ${SECURESCAN_CORS_ORIGINS:-http://localhost:8000}
+      # scale-out (see the `scale` profile below and docs/operations.md): external workers run the scans, Redis shares the limits
+      SECURESCAN_SCAN_EXECUTOR: ${SECURESCAN_SCAN_EXECUTOR:-local}
+      SECURESCAN_RATE_LIMIT_BACKEND: ${SECURESCAN_RATE_LIMIT_BACKEND:-memory}
+      SECURESCAN_REDIS_URL: ${SECURESCAN_REDIS_URL:-}
     volumes:
       - appdata:/data
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Scan workers: SECURESCAN_SCAN_EXECUTOR=external SECURESCAN_RATE_LIMIT_BACKEND=redis \
+  #   SECURESCAN_REDIS_URL=redis://redis:6379/0 docker compose --profile scale up --scale worker=3
+  worker:
+    profiles: ["scale"]
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "securescan_server.worker_main"]
+    depends_on:
+      app:
+        condition: service_healthy # the API applies the migrations
+    environment:
+      SECURESCAN_SECRET_KEY: ${SECURESCAN_SECRET_KEY:?set SECURESCAN_SECRET_KEY in .env (>= 32 chars)}
+      SECURESCAN_DATABASE_URL: postgresql+psycopg://securescan:${POSTGRES_PASSWORD}@db:5432/securescan
+      SECURESCAN_SKIP_MIGRATIONS: "1"
+      SECURESCAN_SCAN_EXECUTOR: external
+      SECURESCAN_SCAN_WORKERS: ${SECURESCAN_WORKER_CONCURRENCY:-2}
+      SECURESCAN_RATE_LIMIT_BACKEND: ${SECURESCAN_RATE_LIMIT_BACKEND:-memory}
+      SECURESCAN_REDIS_URL: ${SECURESCAN_REDIS_URL:-}
+      SECURESCAN_AI_PROVIDER: ${SECURESCAN_AI_PROVIDER:-offline}
+      SECURESCAN_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - appdata:/data # the same sources directory as the API: workers read uploads from it
+    stop_grace_period: 40s # a little more than SECURESCAN_WORKER_GRACE_SECONDS (30)
+    healthcheck:
+      disable: true # the image's check probes the API port, which a worker does not serve; `restart` covers crashes
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    profiles: ["scale"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"] # rate-limit counters only: nothing to persist
+    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 

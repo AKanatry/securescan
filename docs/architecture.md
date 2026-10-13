@@ -122,13 +122,19 @@ gzipped. Accessibility is enforced by an axe-core audit in the e2e suite (WCAG 2
 
 ## Concurrency and scaling
 
-The default deployment is **one API process** with an in-process scan executor and an in-process rate limiter. That is
-deliberate for simplicity; the seams for scaling out are explicit:
+The default deployment is **one API process** with an in-process scan executor and an in-process rate limiter: simple, and
+enough for a team. Scaling out reuses what is already there instead of adding a broker:
 
-* the `ScanExecutor` is the only component that starts work, so it can be replaced by a queue consumer (RQ/Celery)
-  without touching the API or the ingest logic;
-* `RateLimiter` has a `check(key, limit, window)` interface suitable for a Redis implementation;
-* the database is PostgreSQL-ready (Alembic migrations, no SQLite-only features).
+* **The database is the work queue.** `ScanExecutor` claims a queued scan with one conditional `UPDATE` (a lease with a
+  heartbeat; a reaper requeues the scans of dead workers up to a bounded number of attempts; results are only written by the
+  current owner; cancellation is a flag in the row). `securescan-worker` is a thin loop around the same executor, so a
+  scan runs identically whether it was started in the API process or by a worker (`SCAN_EXECUTOR=local|external`).
+* **Rate limiting has a backend.** `RateLimiter` (exact, in memory) remains the default; `DatabaseRateLimiter` and
+  `RedisRateLimiter` share a two-bucket atomic counter so every replica sees the same numbers (`RATE_LIMIT_BACKEND`).
+* **Everything else was already stateless**: tokens are JWTs, sessions are rows, the dashboard is computed from the database.
 
-Do not run several uvicorn workers against the same data directory until the executor is externalised (each worker
-would run its own executor and re-queue the same scans).
+Do not run several uvicorn workers or replicas in `local` executor mode: each would run its own scans. Use `external`
+workers and a shared database and sources directory (see [operations.md](operations.md#scaling-and-limits)). Why a database
+queue rather than Redis/Celery: it adds no service to operate, transactional claims and the scan rows can never disagree, and
+the volume (scans, not requests) is far below what a database queue handles; the claim and lease logic is isolated in
+`worker.py` should a broker ever be needed.

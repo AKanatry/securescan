@@ -51,7 +51,12 @@ All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is 
 | `CORS_ORIGINS` | `http://localhost:5173,…` | comma-separated allow-list |
 | `TRUSTED_PROXIES` | `false` | honour `X-Forwarded-For` for rate limiting (only behind a proxy you control) |
 | `SCAN_MODE` | `subprocess` | `subprocess` (production) or `inline` (tests) |
-| `SCAN_WORKERS` / `SCAN_TIMEOUT_SECONDS` | `2` / `300` | parallel scans / per-scan wall-clock limit |
+| `SCAN_WORKERS` / `SCAN_TIMEOUT_SECONDS` | `2` / `300` | parallel scans (per process) / per-scan wall-clock limit |
+| `SCAN_EXECUTOR` | `local` | `local`: this process runs scans (one replica). `external`: the API only enqueues and `securescan-worker` processes run them |
+| `SCAN_LEASE_SECONDS` / `SCAN_MAX_ATTEMPTS` | `60` / `2` | a running scan whose worker stops renewing its lease is requeued; after this many starts it is failed |
+| `WORKER_POLL_SECONDS` / `WORKER_GRACE_SECONDS` / `WORKER_METRICS_PORT` | `1` / `30` / `0` | queue polling interval; how long a stopping worker lets scans finish before handing them back; Prometheus port of a worker (0 = off) |
+| `RATE_LIMIT_BACKEND` | `memory` | `memory` (one process), `database` (shared, nothing extra to run) or `redis` |
+| `REDIS_URL` / `RATE_LIMIT_FAIL_OPEN` | – / `true` | `redis://host:6379/0`; if the shared store is down, allow (true) or refuse (false) requests |
 | `MAX_UPLOAD_MB` / `MAX_EXTRACTED_MB` / `MAX_ARCHIVE_FILES` | `25` / `200` / `10000` | upload limits |
 | `GIT_ENABLED` | `true` | allow connecting repositories (needs `git` on the server; the container image includes it) |
 | `GIT_ALLOWED_HOSTS` | – (any public host) | comma-separated allow-list, e.g. `github.com,gitlab.com` - **recommended in production** |
@@ -193,9 +198,50 @@ Verify a webhook in your receiver by recomputing `HMAC-SHA256(secret, raw body)`
 
 ## Scaling and limits
 
-Single process by design (see [architecture.md](architecture.md#concurrency-and-scaling)). Throughput is bounded by
-`SCAN_WORKERS` and CPU; a 300k-LOC project analyses in roughly 30 s on one core. To scale out, replace the in-process
-`ScanExecutor` with a queue consumer and the `RateLimiter` with a Redis-backed one before running multiple replicas.
+By default one process does everything: it serves the API and runs `SCAN_WORKERS` scans at a time. A 300k-LOC project
+analyses in roughly 25 s on one core, so scan throughput is bounded by CPU. To go beyond one machine, or to run several API
+replicas for availability, split the roles:
+
+```
+API replicas (any number)     SECURESCAN_SCAN_EXECUTOR=external   SECURESCAN_RATE_LIMIT_BACKEND=redis|database
+Scan workers (any number)     securescan-worker                   (same database, same sources directory)
+```
+
+**What the replicas must share**
+
+| Shared thing | Why | How |
+|---|---|---|
+| the **database** | it *is* the work queue, and holds all state | PostgreSQL (SQLite cannot be shared between hosts) |
+| the **sources directory** (`DATA_DIR/sources`) | the API writes uploaded code there, workers read it, the code viewer reads it | a volume that every API and worker container mounts (NFS, EFS, a named volume on one host). Git scans clone *inside the worker*, but the viewer still needs the files |
+| the **rate-limit store** | otherwise each replica counts separately and a limit is `N x` as generous | `RATE_LIMIT_BACKEND=database` needs nothing extra (one small upsert per limited request); `redis` is faster and keeps that traffic off the database |
+
+**How the queue works.** A scan is a row with status `queued`. A worker *claims* it with one conditional `UPDATE` (exactly
+one wins, on SQLite and PostgreSQL alike), which also gives it a **lease** that a heartbeat renews every third of
+`SCAN_LEASE_SECONDS`. If the worker dies, the lease runs out and any worker's reaper puts the scan back in the queue - up to
+`SCAN_MAX_ATTEMPTS` starts, then it is marked failed (and the alert channels hear about it). A worker that was only
+*presumed* dead (a long pause) can come back, but it can no longer write results for a scan someone else has taken. Cancelling
+sets a flag in the database that the running worker notices at its next heartbeat, so it works from any replica.
+
+**Running workers.** `securescan-worker` (or `python -m securescan_server.worker_main`); `--exit-when-idle` drains the queue
+once and exits. On SIGTERM a worker stops taking scans, lets the running ones finish for `WORKER_GRACE_SECONDS`, then hands
+what is left back to the queue - give the container a stop grace period a little longer than that. With Docker Compose:
+
+```
+SECURESCAN_SCAN_EXECUTOR=external SECURESCAN_RATE_LIMIT_BACKEND=redis SECURESCAN_REDIS_URL=redis://redis:6379/0 \
+  docker compose --profile scale up --scale worker=3
+```
+
+(the compose file publishes one API port; to run several API replicas put them behind your load balancer or use an orchestrator).
+Only the API container applies migrations; workers set `SECURESCAN_SKIP_MIGRATIONS=1`.
+
+**Watching it.** `/metrics` on any API replica reports `securescan_queue_depth`, `securescan_queue_oldest_seconds` and
+`securescan_scans_running` from the database; alert when the oldest queued scan keeps getting older (no workers, or too few).
+Workers can expose their own metrics with `WORKER_METRICS_PORT`.
+
+**Limits of this design.** One shared database is still a single point of failure; claims scan the queue oldest-first with no
+per-project fairness (one project can fill the queue - `MAX_ACTIVE_SCANS_PER_PROJECT` and the quotas bound that); rate limits
+fail open if their store is down (set `RATE_LIMIT_FAIL_OPEN=false` to fail closed); the database limiter supports SQLite and
+PostgreSQL only.
 
 ## Troubleshooting
 

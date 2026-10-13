@@ -24,6 +24,7 @@ from securescan_server.deps import AppContext
 from securescan_server.logging_setup import configure_logging, request_id_var
 from securescan_server.notify import Notifier
 from securescan_server.oidc import OidcClient
+from securescan_server.ratelimit import build_limiter
 from securescan_server.routes import (
     auth,
     findings,
@@ -72,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     notifier = Notifier(db, settings)
     executor.on_finished = notifier.scan_finished
     ctx = AppContext(settings=settings, db=db, tokens=tokens, executor=executor, explainer=build_explainer(settings),
-                     notifier=notifier, oidc=oidc_client)
+                     notifier=notifier, oidc=oidc_client, limiter=build_limiter(settings, db))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

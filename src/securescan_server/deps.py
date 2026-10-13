@@ -16,6 +16,7 @@ from securescan_server.db import Database
 from securescan_server.models import Project, ProjectMember, User
 from securescan_server.notify import Notifier
 from securescan_server.oidc import OidcClient
+from securescan_server.ratelimit import Limiter
 from securescan_server.security import RateLimiter, TokenError, TokenService
 from securescan_server.worker import ScanExecutor
 
@@ -29,7 +30,7 @@ class AppContext:
     tokens: TokenService
     executor: ScanExecutor
     explainer: Explainer
-    limiter: RateLimiter = field(default_factory=RateLimiter)
+    limiter: Limiter = field(default_factory=RateLimiter)
     notifier: Notifier | None = None
     oidc: OidcClient | None = None
 

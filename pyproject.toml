@@ -25,13 +25,15 @@ server = [
   "anthropic>=1.0",
 ]
 postgres = ["psycopg[binary]>=3.1"]
+redis = ["redis>=5"]  # shared rate limiting across replicas (SECURESCAN_RATE_LIMIT_BACKEND=redis)
 dev = [
   "pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.5", "mypy>=1.10",
-  "bandit>=1.7", "types-PyYAML",
+  "bandit>=1.7", "types-PyYAML", "fakeredis>=2.20", "redis>=5",
 ]
 
 [project.scripts]
 securescan = "securescan.cli:main"
+securescan-worker = "securescan_server.worker_main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

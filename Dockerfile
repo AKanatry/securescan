@@ -13,7 +13,7 @@ FROM python:3.13-slim AS wheels
 WORKDIR /src
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[server,postgres]"
+RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[server,postgres,redis]"
 
 # ---- 3. runtime --------------------------------------------------------------------------------
 FROM python:3.13-slim AS runtime
@@ -35,7 +35,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=wheels /wheels /wheels
-RUN pip install --no-cache-dir --no-index --find-links=/wheels "securescan[server,postgres]" && rm -rf /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels "securescan[server,postgres,redis]" && rm -rf /wheels
 COPY --chown=securescan:securescan alembic.ini ./
 COPY --chown=securescan:securescan migrations ./migrations
 COPY --chown=securescan:securescan --from=web /web/dist ./web

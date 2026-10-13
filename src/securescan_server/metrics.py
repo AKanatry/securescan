@@ -15,3 +15,5 @@ FINDINGS_TOTAL = Counter("securescan_findings_ingested_total", "Findings ingeste
 LOGINS = Counter("securescan_logins_total", "Login attempts", ["outcome"])
 AI_REQUESTS = Counter("securescan_ai_requests_total", "AI assistance requests", ["provider", "outcome"])
 ACTIVE_SCANS = Gauge("securescan_scans_running", "Scans currently running")
+QUEUE_DEPTH = Gauge("securescan_queue_depth", "Scans waiting for a worker")
+QUEUE_OLDEST = Gauge("securescan_queue_oldest_seconds", "Age of the oldest scan waiting for a worker")

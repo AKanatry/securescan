@@ -61,7 +61,8 @@ taught something, and what is next. Dates are 2026.
 - [x] Parallel parsing: measured and rejected (unpickling a tree costs as much as parsing it; see evaluation.md §5)
 
 **Platform**
-- [ ] External scan workers (queue) and Redis rate limiting for multi-replica deployments
+- [x] External scan workers (database-backed queue with leases) and a shared rate limiter (database or Redis) for multi-replica deployments
+- [ ] Per-project fairness in the queue, worker autoscaling signals, object storage for sources (no shared volume)
 - [x] PR annotations (GitHub Action: `securescan ci`, diff-aware gating)
 - [x] Git integration: connect a public repository, clone-and-scan, GitHub/GitLab push webhooks (SSRF-guarded)
 - [ ] Check runs / commit statuses back to the Git host, private repositories (stored credentials, GitHub App)

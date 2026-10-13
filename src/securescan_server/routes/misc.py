@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from securescan import Config, Scanner
 from securescan.rules.catalog import RULES_BY_NAME, all_rules, get_rule
-from securescan_server import scoring
+from securescan_server import metrics, scoring
+from securescan_server.db import utcnow
 from securescan_server.deps import (
     AppContext,
     accessible_projects,
@@ -167,6 +168,19 @@ def readyz(db: Session = Depends(get_session, scope="function")) -> dict:
     return {"status": "ready"}
 
 
+def _queue_gauges(ctx: AppContext) -> None:
+    """The work queue lives in the database, so any replica can report it (alert on a growing queue or a stale oldest scan)."""
+    try:
+        with ctx.db.session() as s:
+            queued, oldest = s.execute(select(func.count(), func.min(Scan.created_at)).where(Scan.status == "queued")).one()
+            running = s.scalar(select(func.count()).select_from(Scan).where(Scan.status == "running")) or 0
+    except Exception:
+        return  # metrics must never take the endpoint down
+    metrics.QUEUE_DEPTH.set(queued or 0)
+    metrics.ACTIVE_SCANS.set(running)
+    metrics.QUEUE_OLDEST.set(max(0.0, (utcnow() - oldest).total_seconds()) if oldest else 0)
+
+
 @router.get("/metrics", include_in_schema=False)
 def metrics_endpoint(request: Request, ctx: AppContext = Depends(get_ctx)) -> Response:
     if not ctx.settings.metrics_enabled:
@@ -174,6 +188,7 @@ def metrics_endpoint(request: Request, ctx: AppContext = Depends(get_ctx)) -> Re
     token = ctx.settings.metrics_token
     if token and not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {token}"):
         raise HTTPException(401, "metrics require a bearer token")
+    _queue_gauges(ctx)
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
