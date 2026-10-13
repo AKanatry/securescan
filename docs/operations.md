@@ -46,6 +46,13 @@ All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is 
 | `SCAN_MODE` | `subprocess` | `subprocess` (production) or `inline` (tests) |
 | `SCAN_WORKERS` / `SCAN_TIMEOUT_SECONDS` | `2` / `300` | parallel scans / per-scan wall-clock limit |
 | `MAX_UPLOAD_MB` / `MAX_EXTRACTED_MB` / `MAX_ARCHIVE_FILES` | `25` / `200` / `10000` | upload limits |
+| `GIT_ENABLED` | `true` | allow connecting repositories (needs `git` on the server; the container image includes it) |
+| `GIT_ALLOWED_HOSTS` | – (any public host) | comma-separated allow-list, e.g. `github.com,gitlab.com` - **recommended in production** |
+| `GIT_TIMEOUT_SECONDS` | `120` | wall-clock limit of one clone |
+| `GIT_ALLOW_PRIVATE_HOSTS` / `GIT_ALLOW_INSECURE_HTTP` / `GIT_ALLOW_LOCAL_PATHS` | `false` | unlock loopback/private targets, `http://`, and `file://`/absolute paths (self-hosted Git servers, tests, mirrors) - each weakens the SSRF controls |
+| `MAX_ACTIVE_SCANS_PER_PROJECT` | `5` | queued + running scans per project; further requests and webhooks get `429` |
+| `WEBHOOK_RATE_LIMIT` / `WEBHOOK_RATE_WINDOW_SECONDS` | `30` / `60` | deliveries per window per project |
+| `PUBLIC_BASE_URL` | – | e.g. `https://securescan.example.com`; used to show the full webhook URL |
 | `SOURCE_RETENTION_DAYS` | `30` | sources older than this are deleted at start-up (the code viewer then says so) |
 | `AI_PROVIDER` | `offline` | `offline` or `anthropic` |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | – / `claude-opus-5-5` | credentials and model for the AI provider |
@@ -96,6 +103,17 @@ failed logins spike.
 
 `alembic upgrade head` runs automatically in the container entrypoint. Migrations are tested to match the ORM models
 (`tests/server/test_migrations.py`). Roll back one revision with `alembic downgrade -1`.
+
+## Git repositories and webhooks
+
+In the project page API (`PUT /api/projects/{id}/repository`) connect a **public** repository; the response contains the
+webhook secret exactly once. On GitHub add a webhook with payload URL `https://<host>/api/webhooks/<project id>`,
+content type `application/json`, that secret, and the *push* event. On GitLab use the same URL, the secret as the *Secret
+token* and the *Push events* trigger. A push to the configured branch (or the default branch when none is set) queues a
+scan, labelled `branch@abc1234 (push)`; repeated deliveries of one commit are scanned once.
+
+Private repositories are not supported (the server stores no Git credentials). Behind a reverse proxy, make sure the
+proxy forwards the raw request body unchanged - the signature covers its exact bytes.
 
 ## Scaling and limits
 

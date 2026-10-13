@@ -198,6 +198,14 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await expect(page.locator("h2", { hasText: "e2e-project" })).toBeVisible();
       await check("projects");
       await page.locator("h2", { hasText: "e2e-project" }).click();
+      await page.getByRole("tab", { name: /Settings/ }).click();
+      await expect(page.getByRole("heading", { name: "Git repository" })).toBeVisible();
+      await check("project/settings");
+      await page.getByLabel("Repository URL").fill("http://example.com/not-https");
+      await page.getByRole("button", { name: /Connect repository/ }).click();
+      await expect(page.getByRole("alert")).toContainText("https");
+      await check("project/settings (repository error)");
+      await page.getByRole("tab", { name: /Scans/ }).click();
       await page.getByRole("link", { name: /Latest findings/ }).click();
       await page.locator(".finding-row").first().click();
       await expect(page.locator(".detail")).toBeVisible();

@@ -254,3 +254,7 @@
 .detail > *, .flow > *, .flow-code, .trace-body, .trace-step button, .ai > *, .triage > * { min-width: 0; }
 .trace-msg, .detail-message, .ai p, .play-item-body p { overflow-wrap: anywhere; }
 .trace-step button { max-width: 100%; }
+.secret-panel { display: grid; gap: 14px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.input-row { display: flex; gap: 8px; align-items: center; }
+.input-row .input { flex: 1; min-width: 0; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }

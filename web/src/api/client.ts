@@ -7,6 +7,7 @@ import type {
   PlaygroundResult,
   Project,
   ProjectSettings,
+  Repository,
   Rule,
   ScanDetail,
   ScanSummary,
@@ -167,6 +168,13 @@ export const api = {
     form.set("audit", String(audit));
     return request<ScanDetail>("POST", `/api/projects/${id}/scans`, { form });
   },
+  repository: (id: string) => request<Repository>("GET", `/api/projects/${id}/repository`),
+  connectRepository: (id: string, url: string, branch: string) =>
+    request<Repository>("PUT", `/api/projects/${id}/repository`, { json: { url, branch: branch.trim() || null } }),
+  disconnectRepository: (id: string) => request<void>("DELETE", `/api/projects/${id}/repository`),
+  rotateWebhookSecret: (id: string) => request<Repository>("POST", `/api/projects/${id}/repository/webhook-secret`),
+  scanRepository: (id: string, audit = false) =>
+    request<ScanDetail>("POST", `/api/projects/${id}/scans/repository`, { json: { audit } }),
   fixed: (id: string) =>
     request<{ fingerprint: string; rule_id: string; title: string; file: string; severity: number; first_seen_at: string; fixed_at: string }[]>(
       "GET",

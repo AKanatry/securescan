@@ -53,6 +53,9 @@ class Project(Base):
     description: Mapped[str] = mapped_column(String(500), default="")
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # scan config overrides
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    repo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    repo_branch: Mapped[str | None] = mapped_column(String(100), nullable=True)  # None: the remote's default branch
+    webhook_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)  # shared with the Git host
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     owner: Mapped[User] = relationship(back_populates="projects")
@@ -68,7 +71,9 @@ class Scan(Base):
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     # queued | running | completed | failed | cancelled
-    source_type: Mapped[str] = mapped_column(String(20), default="upload")  # upload | snippet
+    source_type: Mapped[str] = mapped_column(String(20), default="upload")  # upload | snippet | git
+    branch: Mapped[str | None] = mapped_column(String(100), nullable=True)  # git scans
+    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)  # git scans: the scanned revision
     label: Mapped[str] = mapped_column(String(200), default="")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)

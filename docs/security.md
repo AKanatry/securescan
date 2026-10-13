@@ -42,6 +42,10 @@ them, with the tests that pin each control down.
 | 16 | **Dependency / supply-chain risk** | few direct dependencies; Dependabot; `pip-audit` and `npm audit` in CI; non-root, read-only-rootfs container with all capabilities dropped | `ci.yml`, `docker-compose.yml` |
 | 17 | **Race conditions in state changes** | session exit runs *before* the response is sent (`scope="function"`), covered by a real-socket test; triage updates and audit events share a transaction | `test_real_server.py` |
 | 18 | **Metrics exposure** | optional bearer token for `/metrics` | `test_metrics_endpoint_can_be_protected_with_a_token` |
+| 19 | **SSRF through the repository URL** (cloud metadata, loopback, internal services) | `https` only, no embedded credentials; the host must resolve **only** to public addresses (checked when it is configured and again before every clone, IPv4-mapped IPv6 included); optional host allow-list; redirects disabled in git | `test_repository.py::TestUrlValidation` |
+| 20 | **Argument / command injection into `git`** (`--upload-pack=…`, `-oProxyCommand=…`) | no shell; URL and branch validated by a strict grammar and passed after `--`/`--branch`; a branch from a webhook payload is validated again; scrubbed environment (no system/user git config, no prompts) | `TestUrlValidation`, `TestBranch`, `TestFetch::test_invalid_branch_never_reaches_git` |
+| 21 | **Hostile repository content** (hooks, symlinks, submodules, huge trees) | shallow clone with `core.symlinks=false`, no submodules, no tags; hooks are never installed by a clone and nothing in the clone is executed; only analysable files are copied out, no symlinks, under the upload's count/size limits; the clone is deleted; hard timeout, killable on cancel | `TestFetch` |
+| 22 | **Forged or replayed webhooks** | HMAC-SHA256 / shared-token verified in constant time **before** the payload is parsed; secret per project (random, rotatable, cleared on disconnect); body capped at 1 MB; per-project rate limit; commits already scanned are not queued again; a cap on active scans per project | `TestWebhook` |
 
 ## What the platform does *not* protect against
 
@@ -50,6 +54,11 @@ them, with the tests that pin each control down.
 * The scan sandbox is process isolation with timeouts, **not** a container/VM boundary. Parsing untrusted Python is
   safe by construction (nothing is executed), but if you analyse hostile code at scale, run workers in a dedicated,
   network-less container.
+* **DNS rebinding between the URL check and git's own lookup.** The check narrows the window but cannot close it; for
+  strict environments set `SECURESCAN_GIT_ALLOWED_HOSTS` (and/or an egress proxy/firewall rule for the workers).
+* Private repositories: no Git credentials are stored, so none are protected or leaked. The per-project **webhook secret**
+  is stored in the database in clear text (verifying an HMAC needs the raw value), so treat the database as sensitive; it is
+  shown to the owner once and is revoked by rotating or disconnecting.
 * Denial of service by many large concurrent uploads is mitigated by size limits and a bounded worker pool, not by
   per-tenant quotas (a roadmap item).
 
@@ -60,6 +69,7 @@ them, with the tests that pin each control down.
 - [ ] `SECURESCAN_CORS_ORIGINS` limited to your UI origin(s)
 - [ ] `SECURESCAN_REGISTRATION_OPEN=false` after creating the admin (or front the service with SSO)
 - [ ] `SECURESCAN_METRICS_TOKEN` set (or `/metrics` blocked at the proxy)
+- [ ] `SECURESCAN_GIT_ALLOWED_HOSTS` set to the Git hosts you use (e.g. `github.com`), `PUBLIC_BASE_URL` set
 - [ ] PostgreSQL with a dedicated least-privilege role; backups for DB and `/data`
 - [ ] Regular image rebuilds (Dependabot PRs) and a log pipeline on the JSON logs
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Git integration: a project can be connected to a public repository (`PUT /api/projects/{id}/repository`), scanned on demand
+  (`POST …/scans/repository`) and scanned automatically by GitHub / GitLab push webhooks (`POST /api/webhooks/{project_id}`,
+  HMAC-SHA256 or token verified before the payload is read). Scans record the branch and commit. Cloning is hardened: https
+  only, public addresses only (SSRF), strict URL/branch grammar, no shell, scrubbed git environment, shallow, no symlinks or
+  submodules, only analysable files copied, timeout and cancel. Migration `0003_repository`; the container image now
+  includes git
 - Performance: scanning is about 20 % faster end to end (stdlib: 31.6 s -> 24.9 s, parse+index -40 %, detectors -49 %) with
   identical findings - imports are collected from statements instead of every AST node, `uses_framework` is cached, and
   secrets scanning prefilters lines before the provider patterns. Parallel parsing was evaluated and rejected with numbers

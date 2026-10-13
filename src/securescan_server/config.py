@@ -44,6 +44,18 @@ class Settings(BaseSettings):
     max_archive_files: int = 10_000
     source_retention_days: int = 30
 
+    # --- Git repositories (clone-and-scan, push webhooks)
+    git_enabled: bool = True
+    git_timeout_seconds: int = 120
+    git_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)  # empty: any public host
+    git_allow_private_hosts: bool = False  # loopback / private / link-local targets are refused unless set
+    git_allow_insecure_http: bool = False  # plain http:// remotes
+    git_allow_local_paths: bool = False  # file:// remotes and absolute paths (tests, air-gapped mirrors)
+    max_active_scans_per_project: int = 5  # queued + running; protects the workers from a webhook flood
+    webhook_rate_limit: int = 30  # deliveries ...
+    webhook_rate_window_seconds: int = 60  # ... per window per project
+    public_base_url: str = ""  # shown to users to build webhook URLs; empty: they see the path only
+
     # --- AI assistance
     ai_provider: Literal["offline", "anthropic"] = "offline"
     anthropic_api_key: str = ""
@@ -59,7 +71,7 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
     metrics_token: str = ""  # when set, /metrics requires `Authorization: Bearer <token>`
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "git_allowed_hosts", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
         if isinstance(v, str):

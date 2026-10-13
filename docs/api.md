@@ -35,6 +35,10 @@ production). All bodies are JSON except the scan upload (`multipart/form-data`) 
 | `GET/PATCH/DELETE /projects/{id}` | read · update (name, description, AI opt-in, scan settings) · delete with all data |
 | `GET /projects/{id}/scans` | scan history |
 | `POST /projects/{id}/scans` | upload a ZIP (`file`, optional `label`, `audit`) → `202` + scan in `queued` state |
+| `PUT/GET/DELETE /projects/{id}/repository` | connect a public Git repository (`{url, branch?}`; `https` only, validated) · read it · disconnect. The first `PUT` returns the webhook secret **once** |
+| `POST /projects/{id}/repository/webhook-secret` | rotate the webhook secret (returned once) |
+| `POST /projects/{id}/scans/repository` | clone the repository (shallow) and scan it: `{branch?, audit?}` → `202`; `409` if none is connected, `429` when the project already has too many active scans |
+| `POST /webhooks/{project_id}` | **no bearer token**: GitHub (`X-Hub-Signature-256`, HMAC-SHA256 of the body) or GitLab (`X-Gitlab-Token`) push events. A push to the configured branch (or the repository's default branch) queues a scan; `ping` answers `pong`; other events, branches, tags, branch deletions and already-scanned commits are acknowledged and ignored |
 | `GET /projects/{id}/fixed` | findings that disappeared, with first-seen/fixed timestamps |
 | `GET /scans/{id}` | status, stats, severity counts, grade, new/fixed deltas, diagnostics |
 | `POST /scans/{id}/cancel` · `DELETE /scans/{id}` | cancel a running scan · delete a finished one |

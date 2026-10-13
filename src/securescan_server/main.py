@@ -22,7 +22,7 @@ from securescan_server.config import Settings, get_settings
 from securescan_server.db import Database
 from securescan_server.deps import AppContext
 from securescan_server.logging_setup import configure_logging, request_id_var
-from securescan_server.routes import auth, findings, misc, projects, scans
+from securescan_server.routes import auth, findings, misc, projects, repository, scans, webhooks
 from securescan_server.security import TokenService
 from securescan_server.worker import ScanExecutor, purge_old_sources
 
@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.exception("unhandled error: %s", type(exc).__name__)
         return error(500, "internal_error", "an unexpected error occurred")
 
-    for module in (auth, projects, scans, findings, misc):
+    for module in (auth, projects, repository, scans, findings, misc, webhooks):
         app.include_router(module.router)
 
     _mount_spa(app, settings.web_dist)

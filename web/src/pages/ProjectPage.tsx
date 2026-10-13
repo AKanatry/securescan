@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import type { Project, ProjectSettings, Severity } from "@/api/types";
+import { RepositoryCard, ScanRepositoryButton } from "@/components/project/RepositoryCard";
 import { UploadCard } from "@/components/project/UploadCard";
 import { SeverityBar } from "@/components/charts/SeverityBar";
 import { Sparkline } from "@/components/charts/small";
@@ -156,6 +157,7 @@ function SettingsTab({ project }: { project: Project }) {
 
   return (
     <div className="settings">
+      <RepositoryCard projectId={project.id} />
       <section className="card card--pad settings-form">
         <h2>General</h2>
         <Field label="Name" htmlFor="s-name">
@@ -271,11 +273,14 @@ export function ProjectPage() {
         }
         subtitle={p.description || undefined}
         actions={
-          latest && (
-            <Link className="btn" to={`/scans/${latest.id}`}>
-              Latest findings ({totalOf(p.active_counts)})
-            </Link>
-          )
+          <>
+            {p.repo_url && <ScanRepositoryButton projectId={p.id} />}
+            {latest && (
+              <Link className="btn" to={`/scans/${latest.id}`}>
+                Latest findings ({totalOf(p.active_counts)})
+              </Link>
+            )}
+          </>
         }
       />
       {latest && (

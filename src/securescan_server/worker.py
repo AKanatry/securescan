@@ -18,6 +18,7 @@ from sqlalchemy import select
 from securescan_server import metrics
 from securescan_server.config import Settings
 from securescan_server.db import Database, utcnow
+from securescan_server.gitsource import fetch_repository
 from securescan_server.models import Scan
 from securescan_server.runner import run_scan, sanitize_config
 from securescan_server.service import ingest_result
@@ -80,6 +81,9 @@ class ScanExecutor:
                 scan.status, scan.started_at = "running", utcnow()
                 root = self.settings.sources_dir / scan_id
                 config = sanitize_config({**(scan.project.settings or {}), **(scan.config or {})})
+                remote = (scan.project.repo_url, scan.branch or scan.project.repo_branch)                     if scan.source_type == "git" else None
+            if remote is not None:
+                self._fetch_repository(scan_id, root, *remote)
             payload = self._execute(scan_id, root, config)
             with self.db.session() as s:
                 scan = s.get(Scan, scan_id)
@@ -101,6 +105,34 @@ class ScanExecutor:
             with self._lock:
                 self._procs.pop(scan_id, None)
                 self._cancelled.discard(scan_id)
+
+    def _fetch_repository(self, scan_id: str, root: Path, url: str | None, branch: str | None) -> None:
+        """Clone the project's repository into the scan's source directory and record the scanned commit."""
+        if not url:
+            raise RuntimeError("the project no longer has a repository configured")
+
+        def register(proc: subprocess.Popen[bytes]) -> None:
+            with self._lock:
+                self._procs[scan_id] = proc
+                if scan_id in self._cancelled:
+                    proc.kill()
+
+        try:
+            sha, resolved = fetch_repository(url, branch, root, self.settings, on_proc=register)
+        except Exception:
+            shutil.rmtree(root, ignore_errors=True)
+            if scan_id in self._cancelled:
+                raise ScanCancelled from None
+            raise
+        finally:
+            with self._lock:
+                self._procs.pop(scan_id, None)
+        if scan_id in self._cancelled:
+            raise ScanCancelled
+        with self.db.session() as s:
+            scan = s.get(Scan, scan_id)
+            if scan is not None:
+                scan.commit_sha, scan.branch = sha, (resolved or scan.branch)
 
     def _finish(self, scan_id: str, status: str, error: str | None) -> None:
         with self.db.session() as s:

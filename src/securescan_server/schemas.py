@@ -88,6 +88,8 @@ class ScanSummary(ORM):
     status: str
     label: str
     source_type: str
+    branch: str | None = None
+    commit_sha: str | None = None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -105,6 +107,8 @@ class ProjectOut(ORM):
     description: str
     ai_enabled: bool
     settings: dict[str, Any]
+    repo_url: str | None = None
+    repo_branch: str | None = None
     created_at: datetime
     latest_scan: ScanSummary | None = None
     grade: str | None = None
@@ -258,3 +262,23 @@ class DashboardOut(BaseModel):
     projects_health: list[ProjectHealth] = Field(default_factory=list)
     new_since_last: int = 0
     fixed_since_last: int = 0
+
+
+# ---------------------------------------------------------------- git repositories
+class RepositoryIn(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    branch: str | None = Field(default=None, max_length=100)  # None: the remote's default branch
+
+
+class RepositoryOut(BaseModel):
+    configured: bool
+    url: str | None = None
+    branch: str | None = None
+    webhook_path: str | None = None
+    webhook_url: str | None = None
+    webhook_secret: str | None = None  # returned only when it is created or rotated
+
+
+class RepositoryScanIn(BaseModel):
+    branch: str | None = Field(default=None, max_length=100)
+    audit: bool = False

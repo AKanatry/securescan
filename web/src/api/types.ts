@@ -26,6 +26,8 @@ export interface ScanSummary {
   status: ScanStatus;
   label: string;
   source_type: string;
+  branch?: string | null;
+  commit_sha?: string | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -53,12 +55,24 @@ export interface ScanDetail extends ScanSummary {
   grade: string | null;
 }
 
+export interface Repository {
+  configured: boolean;
+  url: string | null;
+  branch: string | null;
+  webhook_path: string | null;
+  webhook_url: string | null;
+  /** present only in the response that creates or rotates it */
+  webhook_secret: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   description: string;
   ai_enabled: boolean;
   settings: ProjectSettings;
+  repo_url?: string | null;
+  repo_branch?: string | null;
   created_at: string;
   latest_scan: ScanSummary | null;
   grade: string | null;
