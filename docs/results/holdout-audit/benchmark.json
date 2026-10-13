@@ -20,11 +20,11 @@
       },
       "SS004": {
         "tp": 7,
-        "fp": 7,
+        "fp": 6,
         "fn": 0,
-        "precision": 0.5,
+        "precision": 0.538,
         "recall": 1.0,
-        "f1": 0.667
+        "f1": 0.7
       },
       "SS005": {
         "tp": 3,
@@ -205,11 +205,11 @@
     },
     "overall": {
       "tp": 53,
-      "fp": 14,
+      "fp": 13,
       "fn": 1,
-      "precision": 0.791,
+      "precision": 0.803,
       "recall": 0.981,
-      "f1": 0.876
+      "f1": 0.883
     },
     "false_positives": [
       [
@@ -240,11 +240,6 @@
       [
         "data_pipeline.py",
         99,
-        "SS004"
-      ],
-      [
-        "file_service.py",
-        33,
         "SS004"
       ],
       [
@@ -291,7 +286,7 @@
       ]
     ],
     "meta": {
-      "seconds": 0.211,
+      "seconds": 0.216,
       "loc": 755,
       "diagnostics": []
     }

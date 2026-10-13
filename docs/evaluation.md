@@ -45,8 +45,9 @@ pipeline/CLI, an auth service, a file API) plus a file of deliberately hard cons
 |---|--:|--:|--:|--:|--:|--:|
 | SecureScan - **first run, untuned** | 41 | 4 | 13 | 0.91 | 0.76 | 0.83 |
 | SecureScan - after fixing what the run revealed¹ | 47 | 1 | 7 | 0.98 | 0.87 | 0.92 |
-| SecureScan - after resolving calls through callable values² | 50 | 1 | 4 | **0.98** | **0.93** | **0.95** |
-| SecureScan - `--audit` (same version) | 53 | 14 | 1 | 0.79 | 0.98 | 0.88 |
+| SecureScan - after resolving calls through callable values² | 50 | 1 | 4 | 0.98 | 0.93 | 0.95 |
+| SecureScan - after modelling equality and containment guards against variables³ | 50 | 0 | 4 | **1.00** | **0.93** | **0.96** |
+| SecureScan - `--audit` (same version) | 53 | 13 | 1 | 0.80 | 0.98 | 0.88 |
 | Bandit (by CWE) | 27 | 19 | 27 | 0.59 | 0.50 | 0.54 |
 
 ¹ The second row is *partially tuned* (I fixed the engine gaps the first run exposed: no-return calls such as `abort()`,
@@ -61,6 +62,10 @@ call site although the engine (like for every helper function) reports at the si
 `TypeError`. It was replaced by `partial(subprocess.run, shell=True)("ping " + host)`. Bandit's row moved by one case for
 the same reason. The engine change is therefore worth **+3 true positives**, from the closure, `partial` and `lambda` cases.
 
+³ Removes the one false positive. This is a precision fix with no recall change, and it was driven by the single
+remaining miss of that kind, so treat 1.00 as "no known false positive left", not as a measured rate; the held-out set is
+small (54 labeled lines).
+
 What is still missed in default mode (all documented in [analysis.md](analysis.md#8-known-limitations-by-design)):
 
 | Missed | Why |
@@ -68,7 +73,6 @@ What is still missed in default mode (all documented in [analysis.md](analysis.m
 | `HANDLERS[name](x)` (a registry filled by a decorator or at run time) | dynamic dispatch is not resolved |
 | second-order flow through the database | by design (results of queries are not tainted) |
 | `def load(self, table): cur.executemany(f"…{table}…")` with no visible caller | needs a source; caught in `--audit` |
-| the one false positive: `if base not in candidate.parents and candidate != base: abort()` | an equality-against-variable guard is not modelled |
 
 ### 3. Real, intentionally vulnerable applications
 

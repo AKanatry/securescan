@@ -15,11 +15,21 @@ import ast
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from securescan.analysis.scope import ModuleInfo, _chain
 from securescan.rules.spec import ALL
 
-Effect = tuple[str, frozenset[str], str | None]  # (variable path, classes neutralised, required marker)
+
+class Effect(NamedTuple):
+    """What a branch outcome proves about one variable path."""
+
+    key: str  # variable path ("x", "self.name")
+    classes: frozenset[str]  # vulnerability classes neutralised
+    requires: str | None  # only taint carrying this marker is affected
+    trusted: tuple[ast.expr, ...] = ()  # operands the proof relies on: it holds only while none of them is tainted
+
+
 NORMALIZED = "@normalized"  # marker set by realpath/abspath/normpath/resolve
 REL_SLASH = "@rel-slash"  # value starts with a single "/" ...
 NO_DOUBLE_SLASH = "@no-dslash"  # ... and not with "//": together a same-host relative URL
@@ -131,15 +141,15 @@ def guard_effects(test: ast.expr, polarity: bool, ctx: GuardContext) -> list[Eff
         # would have established on the same variable still hold
         per_child = [guard_effects(v, polarity, ctx) for v in test.values]
         if per_child and all(per_child):
-            first = {(k, req): cls for k, cls, req in per_child[0]}
             common: list[Effect] = []
-            for (k, req), cls in first.items():
-                shared = cls
+            for shared in per_child[0]:
                 for other in per_child[1:]:
-                    match = [c for kk, c, rr in other if kk == k and rr == req]
-                    shared = shared & match[0] if match else frozenset()
-                if shared:
-                    common.append((k, shared, req))
+                    met = [m for e in other if e.key == shared.key and (m := _meet(shared, e)) is not None]
+                    if not met:
+                        break
+                    shared = met[0]
+                else:
+                    common.append(shared)
             return common
         return []
     if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
@@ -149,20 +159,42 @@ def guard_effects(test: ast.expr, polarity: bool, ctx: GuardContext) -> list[Eff
     return []
 
 
+def _meet(a: Effect, b: Effect) -> Effect | None:
+    """The guarantee that both effects give for the same variable (None when they share none)."""
+    if ALL in a.classes:
+        classes = b.classes
+    elif ALL in b.classes:
+        classes = a.classes
+    else:
+        classes = a.classes & b.classes
+    if not classes:
+        return None
+    if a.requires is None or b.requires is None or a.requires == b.requires:
+        # an unconditional effect holds for marked taint as well, so the conditional one decides the marker
+        requires = a.requires if a.requires is not None else b.requires
+    else:
+        return None
+    return Effect(a.key, classes, requires, a.trusted + b.trusted)
+
+
 def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> list[Effect]:
     op, left, right = test.ops[0], test.left, test.comparators[0]
     if isinstance(op, ast.In | ast.NotIn):
         holds = polarity if isinstance(op, ast.In) else not polarity
         if holds and ctx.const_collection(right):
             key = target_key(left, ctx)
-            return [(key, _ALL, None)] if key else []
+            return [Effect(key, _ALL, None)] if key else []
         if holds and isinstance(right, ast.Attribute) and right.attr == "parents":
             key = target_key(right.value, ctx)  # `base in resolved.parents`
-            return [(key, _PATH, NORMALIZED)] if key else []
+            return [Effect(key, _PATH, NORMALIZED)] if key else []
         # `".." not in x`: after the check x cannot contain a traversal sequence
         if not holds and isinstance(left, ast.Constant) and left.value in {"..", "../", "/"}:
             key = target_key(right, ctx)
-            return [(key, _PATH, None)] if key else []
+            return [Effect(key, _PATH, None)] if key else []
+        if holds and _chain(right) is not None:
+            # membership in a collection that is not a literal: safe while that collection is not attacker-controlled
+            key = target_key(left, ctx)
+            return [Effect(key, _ALL, None, (right,))] if key else []
         return []
     if isinstance(op, ast.Eq | ast.NotEq | ast.Is | ast.IsNot):
         holds = polarity if isinstance(op, ast.Eq | ast.Is) else not polarity
@@ -172,7 +204,15 @@ def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> li
             if isinstance(b, ast.Constant) and b.value is not None and isinstance(b.value, str | int | bytes):
                 key = target_key(a, ctx)
                 if key:
-                    return [(key, _ALL, None)]
+                    return [Effect(key, _ALL, None)]
+        if _chain(left) is not None and _chain(right) is not None:
+            # `candidate == base`: each side equals the other, so it is as trustworthy as the other side is
+            out = []
+            for a, b in ((left, right), (right, left)):
+                key = target_key(a, ctx)
+                if key:
+                    out.append(Effect(key, _ALL, None, (b,)))
+            return out
     return []
 
 
@@ -184,31 +224,31 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
         key = target_key(func.value, ctx)
         if key and isinstance(lit, ast.Constant) and isinstance(lit.value, str):
             if lit.value == "/" and polarity:
-                return [(key, frozenset({REL_SLASH}), None)]
+                return [Effect(key, frozenset({REL_SLASH}), None)]
             if lit.value in {"//", "/\\"} and not polarity:
-                return [(key, frozenset({NO_DOUBLE_SLASH}), None)]
+                return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
         if key and isinstance(lit, ast.Tuple) and not polarity and lit.elts and all(
                 isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith("//")
                 for e in lit.elts):
-            return [(key, frozenset({NO_DOUBLE_SLASH}), None)]
+            return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
     qn0 = ctx.qualify(func)
     if qn0.rsplit(".", 1)[-1] in {"url_has_allowed_host_and_scheme", "is_safe_url", "is_safe_redirect_url"}             and polarity and test.args:
         key = target_key(test.args[0], ctx)
-        return [(key, frozenset({"open-redirect"}), None)] if key else []
+        return [Effect(key, frozenset({"open-redirect"}), None)] if key else []
     if isinstance(func, ast.Attribute):
         if func.attr in _CHECK_METHODS and polarity and not test.args:
             key = target_key(func.value, ctx)
-            return [(key, _ALL, None)] if key else []
+            return [Effect(key, _ALL, None)] if key else []
         if func.attr in {"match", "fullmatch"} and test.args and polarity:
             pat = ctx.regex_text(func.value)
             if pat is not None and regex_is_safe_charset(pat, full=func.attr == "fullmatch"):
                 key = target_key(test.args[0], ctx)
-                return [(key, _ALL, None)] if key else []
+                return [Effect(key, _ALL, None)] if key else []
         if func.attr in {"startswith", "is_relative_to"} and polarity:
             inner = func.value
             if not isinstance(inner, ast.Call):
                 key = target_key(inner, ctx)  # variable previously passed through realpath/abspath/resolve
-                return [(key, _PATH, NORMALIZED)] if key else []
+                return [Effect(key, _PATH, NORMALIZED)] if key else []
             if isinstance(inner, ast.Call):
                 q = ctx.qualify(inner.func)
                 is_norm = q in _PATH_NORMALIZERS or (isinstance(inner.func, ast.Attribute)
@@ -217,22 +257,22 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
                     base = inner.args[0] if inner.args else (
                         inner.func.value if isinstance(inner.func, ast.Attribute) else None)
                     key = target_key(base, ctx) if base is not None else None
-                    return [(key, _PATH, None)] if key else []
+                    return [Effect(key, _PATH, None)] if key else []
     qn = ctx.qualify(func)
     if qn == "isinstance" and polarity and len(test.args) == 2:
         types = test.args[1]
         names = [types] if not isinstance(types, ast.Tuple) else list(types.elts)
         if names and all(isinstance(n, ast.Name) and n.id in _SAFE_NUMERIC_TYPES for n in names):
             key = target_key(test.args[0], ctx)
-            return [(key, _ALL, None)] if key else []
+            return [Effect(key, _ALL, None)] if key else []
     if qn in {"re.match", "re.fullmatch"} and len(test.args) >= 2 and polarity:
         pat = ctx.regex_text(test.args[0])
         if pat is not None and regex_is_safe_charset(pat, full=qn == "re.fullmatch"):
             key = target_key(test.args[1], ctx)
-            return [(key, _ALL, None)] if key else []
+            return [Effect(key, _ALL, None)] if key else []
     if qn in {"os.path.isabs"} and not polarity and test.args:
         key = target_key(test.args[0], ctx)
-        return [(key, _PATH, None)] if key else []
+        return [Effect(key, _PATH, None)] if key else []
     return []
 
 

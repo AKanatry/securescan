@@ -48,7 +48,7 @@ taught something, and what is next. Dates are 2026.
 - [ ] Language-neutral IR; JavaScript/TypeScript front end
 - [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
 - [ ] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
-- [ ] Equality/containment guards against non-constant trusted values
+- [x] Equality/containment guards against non-constant trusted values
 - [ ] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
 - [ ] Incremental analysis (re-analyse only changed files + dependants)
 - [ ] Parallel parsing / detectors (parse+index is 24 % of runtime)

@@ -165,7 +165,7 @@ or `os.environ` are not reported (use `--audit` to include them).
 | Parameter-only flows with no known caller (`def load(self, table): ...execute(...)`) | reported only in `--audit` (low confidence) |
 | Templates | `|safe` / `autoescape` in template files are not analysed; `mark_safe`/`Markup` calls are |
 | Custom validators the engine cannot see (`if not is_valid(x): abort()`) | treated as no validation → potential false positive |
-| Equality guards against non-constant values (`candidate != base`) | not modelled |
+| Equality and containment against non-literals (`candidate != base`, `name in ALLOWED`) | accepted as a guard only while the other operand is a plain variable path carrying no attacker-controlled data at that point; a parameter counts as trusted (the caller's data is not known inside the callee), so `check(user_a, user_b)` can be a false negative |
 | Languages other than Python | not supported |
 | Soundness | this is a bug *finder* (high precision, deliberately incomplete), not a verifier |
 

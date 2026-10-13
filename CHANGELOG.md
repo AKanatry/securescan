@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Engine: equality and containment guards against variables (`if base not in candidate.parents and candidate != base: abort()`,
+  `if name not in ALLOWED: abort()`) sanitize the checked value while the other operand carries no attacker-controlled data;
+  "either branch" guards (`and`/`or`) now combine an unconditional effect with a conditional one. Removes the last false
+  positive on the held-out set (precision 1.00, recall 0.93)
 - Engine: calls through variables that hold functions are resolved - aliases (`run = os.system; run(x)`, also at module level and
   across modules), `functools.partial` (bound positional and keyword arguments), functions returned from factories
   (`runner = make_runner(p); runner(x)`) and named lambdas (`f = lambda c: os.system(c)`, analysed as a function). A name

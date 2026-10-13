@@ -299,7 +299,9 @@ class FunctionAnalyzer:
         if not effects:
             return state
         out: State | None = None
-        for var, classes, requires in effects:
+        for var, classes, requires, trusted in effects:
+            if trusted and not all(self.is_trusted(expr, state) for expr in trusted):
+                continue
             prefix = var + "."
             for k in state:
                 if k == var or k.startswith(prefix):
@@ -313,6 +315,22 @@ class FunctionAnalyzer:
                             out = dict(state)
                         out[k] = ns
         return out if out is not None else state
+
+    def is_trusted(self, expr: ast.expr, state: State) -> bool:
+        """``expr`` is a plain variable path that carries no attacker-controlled data in ``state``.
+
+        Taint that only says "this is a parameter" does not count: whether a caller passes untrusted data is the
+        caller's business, and treating every parameter as hostile would make comparisons against them useless.
+        """
+        key = self.q.chain_key(expr)
+        if key is None:
+            return False
+        parts = key.split(".")
+        for i in range(1, len(parts) + 1):  # the path itself and every prefix of it (`a.b`, then `a`)
+            for t in state.get(".".join(parts[:i]), EMPTY).values():
+                if not t.symbolic and ALL not in t.sanitized:
+                    return False
+        return True
 
     # ------------------------------------------------------------------ statements
     def transfer(self, s, st: State) -> None:
