@@ -14,7 +14,7 @@ const ACTIONS: { status: TriageStatus; label: string; icon: typeof Check; hint: 
   { status: "open", label: "Reopen", icon: Undo2, hint: "Back to the triage queue" },
 ];
 
-export function TriagePanel({ finding }: { finding: FindingDetail }) {
+export function TriagePanel({ finding, canEdit = true }: { finding: FindingDetail; canEdit?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [note, setNote] = useState("");
@@ -41,6 +41,8 @@ export function TriagePanel({ finding }: { finding: FindingDetail }) {
       </div>
       {finding.note && <p className="triage-note">“{finding.note}”</p>}
 
+      {!canEdit && <p className="secondary">Your role on this project lets you read triage decisions but not change them. Ask a developer or maintainer.</p>}
+      {canEdit && (
       <div className="field">
         <label htmlFor="triage-note">Note (optional)</label>
         <textarea
@@ -53,13 +55,16 @@ export function TriagePanel({ finding }: { finding: FindingDetail }) {
           onChange={(e) => setNote(e.target.value)}
         />
       </div>
-      <div className="triage-actions">
-        {ACTIONS.filter((a) => a.status !== finding.status).map((a) => (
-          <button key={a.status} className="btn btn--sm" onClick={() => m.mutate(a.status)} disabled={m.isPending} title={a.hint}>
-            <a.icon /> {a.label}
-          </button>
-        ))}
-      </div>
+      )}
+      {canEdit && (
+        <div className="triage-actions">
+          {ACTIONS.filter((a) => a.status !== finding.status).map((a) => (
+            <button key={a.status} className="btn btn--sm" onClick={() => m.mutate(a.status)} disabled={m.isPending} title={a.hint}>
+              <a.icon /> {a.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {finding.history.length > 0 && (
         <details className="triage-history">

@@ -50,6 +50,7 @@ All settings are environment variables prefixed `SECURESCAN_` (a `.env` file is 
 | `GIT_ALLOWED_HOSTS` | – (any public host) | comma-separated allow-list, e.g. `github.com,gitlab.com` - **recommended in production** |
 | `GIT_TIMEOUT_SECONDS` | `120` | wall-clock limit of one clone |
 | `GIT_ALLOW_PRIVATE_HOSTS` / `GIT_ALLOW_INSECURE_HTTP` / `GIT_ALLOW_LOCAL_PATHS` | `false` | unlock loopback/private targets, `http://`, and `file://`/absolute paths (self-hosted Git servers, tests, mirrors) - each weakens the SSRF controls |
+| `QUOTA_MAX_PROJECTS` / `QUOTA_MAX_SCANS_PER_DAY` | `100` / `500` | per account (the project owner): projects owned and scans per sliding 24 hours; `0` = unlimited; platform admins are exempt |
 | `MAX_ACTIVE_SCANS_PER_PROJECT` | `5` | queued + running scans per project; further requests and webhooks get `429` |
 | `WEBHOOK_RATE_LIMIT` / `WEBHOOK_RATE_WINDOW_SECONDS` | `30` / `60` | deliveries per window per project |
 | `PUBLIC_BASE_URL` | – | e.g. `https://securescan.example.com`; used to show the full webhook URL |
@@ -109,6 +110,13 @@ failed logins spike.
 
 `alembic upgrade head` runs automatically in the container entrypoint. Migrations are tested to match the ORM models
 (`tests/server/test_migrations.py`). Roll back one revision with `alembic downgrade -1`.
+
+## Teams and quotas
+
+Share a project from **Settings → Members** (or the `/members` API) by the e-mail address of an existing account and a role
+(viewer, developer, maintainer; see the table in [api.md](api.md#roles)). Access changes take effect on the next request, and
+members can leave a project themselves. The project's alerts still go to the owner's address. Quotas are enforced per owner;
+`GET /api/quota` shows the current usage.
 
 ## Git repositories and webhooks
 

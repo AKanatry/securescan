@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
+from securescan_server import quota
+from securescan_server.deps import AppContext, current_user, get_ctx, get_session, project_access
 from securescan_server.gitsource import RepositoryError, validate_branch, validate_repo_url
 from securescan_server.models import Project, Scan, User
 from securescan_server.schemas import RepositoryIn, RepositoryOut, RepositoryScanIn, ScanDetail
@@ -34,6 +35,7 @@ def repository_out(ctx: AppContext, p: Project, secret: str | None = None) -> Re
 def queue_git_scan(db: Session, ctx: AppContext, p: Project, *, created_by: str | None, branch: str | None,
                    commit: str | None, label: str, audit: bool = False) -> Scan:
     """Create a queued scan of the project's repository and hand it to the workers."""
+    quota.check_scan_quota(db, ctx.settings, p.owner)
     active = db.scalar(select(func.count()).select_from(Scan)
                        .where(Scan.project_id == p.id, Scan.status.in_(ACTIVE))) or 0
     if active >= ctx.settings.max_active_scans_per_project:
@@ -51,7 +53,7 @@ def queue_git_scan(db: Session, ctx: AppContext, p: Project, *, created_by: str 
 def set_repository(project_id: str, body: RepositoryIn, user: User = Depends(current_user),
                    ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> RepositoryOut:
     """Connect the project to a public Git repository. The first call also creates the webhook secret."""
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     if not ctx.settings.git_enabled:
         raise HTTPException(422, "Git repositories are disabled on this server")
     try:
@@ -70,20 +72,20 @@ def set_repository(project_id: str, body: RepositoryIn, user: User = Depends(cur
 @router.get("/{project_id}/repository", response_model=RepositoryOut)
 def get_repository(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                    db: Session = Depends(get_session, scope="function")) -> RepositoryOut:
-    return repository_out(ctx, owned_project(project_id, user, db))
+    return repository_out(ctx, project_access(project_id, user, db))
 
 
 @router.delete("/{project_id}/repository", status_code=204)
 def clear_repository(project_id: str, user: User = Depends(current_user),
                      db: Session = Depends(get_session, scope="function")) -> None:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     p.repo_url = p.repo_branch = p.webhook_secret = None  # the old secret stops working immediately
 
 
 @router.post("/{project_id}/repository/webhook-secret", response_model=RepositoryOut)
 def rotate_webhook_secret(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                           db: Session = Depends(get_session, scope="function")) -> RepositoryOut:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     if not p.repo_url:
         raise HTTPException(409, "the project has no repository")
     p.webhook_secret = secret = secrets.token_urlsafe(32)
@@ -95,7 +97,7 @@ def rotate_webhook_secret(project_id: str, user: User = Depends(current_user), c
 def scan_repository(project_id: str, body: RepositoryScanIn | None = None, user: User = Depends(current_user),
                     ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> ScanDetail:
     """Clone the project's repository and scan it in the background."""
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "developer")
     if not p.repo_url:
         raise HTTPException(409, "connect a repository to this project first")
     body = body or RepositoryScanIn()

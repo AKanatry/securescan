@@ -109,6 +109,8 @@ class ProjectOut(ORM):
     settings: dict[str, Any]
     repo_url: str | None = None
     repo_branch: str | None = None
+    role: str = "owner"  # the caller's role on this project: viewer | developer | maintainer | owner
+    owner_email: str | None = None
     created_at: datetime
     latest_scan: ScanSummary | None = None
     grade: str | None = None
@@ -336,3 +338,44 @@ class DeliveryOut(ORM):
     http_status: int | None = None
     error: str = ""
     created_at: datetime
+
+
+# ---------------------------------------------------------------- members & quotas
+MemberRole = Literal["viewer", "developer", "maintainer"]
+
+
+class MemberIn(BaseModel):
+    email: str = Field(max_length=320)
+    role: MemberRole = "viewer"
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not _EMAIL.match(v):
+            raise ValueError("invalid e-mail address")
+        return v
+
+
+class MemberPatch(BaseModel):
+    role: MemberRole
+
+
+class MemberOut(BaseModel):
+    user_id: str
+    email: str
+    display_name: str = ""
+    role: str  # viewer | developer | maintainer | owner
+    added_at: datetime | None = None
+
+
+class MemberList(BaseModel):
+    your_role: str
+    members: list[MemberOut]
+    roles: dict[str, str]  # role -> what it allows, lowest first
+
+
+class QuotaOut(BaseModel):
+    projects: dict[str, int]  # {"used": n, "limit": n}; a limit of 0 means unlimited
+    scans_24h: dict[str, int]
+

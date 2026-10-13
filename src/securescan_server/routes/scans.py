@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from securescan.model import ScanResult
 from securescan.report.sarif import to_sarif
 from securescan_server import scoring
-from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
+from securescan_server.deps import AppContext, current_user, get_ctx, get_session, project_access
 from securescan_server.models import FindingRecord, Project, Scan, User
 from securescan_server.queries import (
     SEV_LABELS,
@@ -32,11 +32,11 @@ router = APIRouter(prefix="/api/scans", tags=["scans"])
 MAX_FILE_BYTES = 1_000_000
 
 
-def owned_scan(scan_id: str, user: User, db: Session) -> Scan:
+def owned_scan(scan_id: str, user: User, db: Session, need: str = "viewer") -> Scan:
     scan = db.get(Scan, scan_id)
     if scan is None:
         raise HTTPException(404, "scan not found")
-    owned_project(scan.project_id, user, db)  # 404 for foreign projects
+    project_access(scan.project_id, user, db, need)  # 404 without access, 403 when the role is too low
     return scan
 
 
@@ -55,7 +55,7 @@ def get_scan(scan_id: str, user: User = Depends(current_user), db: Session = Dep
 @router.post("/{scan_id}/cancel", status_code=202)
 def cancel_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                 db: Session = Depends(get_session, scope="function")) -> dict:
-    scan = owned_scan(scan_id, user, db)
+    scan = owned_scan(scan_id, user, db, "developer")
     if scan.status not in {"queued", "running"}:
         raise HTTPException(409, f"scan is already {scan.status}")
     ctx.executor.cancel(scan.id)
@@ -65,7 +65,7 @@ def cancel_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContex
 @router.delete("/{scan_id}", status_code=204)
 def delete_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                 db: Session = Depends(get_session, scope="function")) -> None:
-    scan = owned_scan(scan_id, user, db)
+    scan = owned_scan(scan_id, user, db, "maintainer")
     if scan.status in {"queued", "running"}:
         raise HTTPException(409, "cancel the scan before deleting it")
     db.delete(scan)

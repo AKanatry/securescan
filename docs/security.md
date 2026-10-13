@@ -28,7 +28,7 @@ them, with the tests that pin each control down.
 | 2 | **Zip bomb / disk exhaustion** | limits enforced on the *streamed* bytes (not on the sizes the archive declares), per-entry compression-ratio cap, entry-count cap, only `.py`/OpenAPI files are written | `…test_decompression_bomb_is_stopped`, `…test_only_analysable_files_are_extracted` |
 | 3 | **Symlink entries** pointing outside the tree | symlink entries are skipped; source reads refuse symlinks | `…test_symlink_entries_are_skipped` |
 | 4 | **Hostile source code** (deep nesting, huge literals, endless loops in analysis, NUL bytes, Python 2) | code is only parsed, never executed; the engine runs in a child process with a wall-clock limit (+ memory limit on POSIX); `RecursionError`/syntax errors become diagnostics, one function's failure never aborts the scan | `test_scan_timeout_marks_scan_failed`, `test_syntax_error_files_do_not_fail_the_scan` |
-| 5 | **Broken access control** (horizontal/IDOR) | every project/scan/finding lookup goes through ownership checks; foreign resources return `404`; tested across every read and write endpoint of the project, scan and finding resources | `TestTenantIsolation` |
+| 5 | **Broken access control** (horizontal/IDOR and vertical privilege escalation) | every project/scan/finding/channel lookup goes through one function (`project_access`) that checks membership **and** the role the action needs; no access is `404`, too low a role is `403`; nothing grants ownership, and a maintainer cannot change or remove the owner; tested across every endpoint for every role | `TestTenantIsolation`, `test_members.py::TestRoleMatrix` |
 | 6 | **Credential stuffing / brute force** | scrypt hashing; per-(IP, e-mail) sliding-window limiter; identical errors and equalised timing for unknown accounts | `test_bad_credentials_are_indistinguishable`, `test_login_rate_limit` |
 | 7 | **Token theft / replay** | 30-min access tokens held only in memory; refresh tokens `httpOnly`, `SameSite=Strict`, rotated, server-side revocable; replay of a rotated token revokes the family; token *type* is verified (an access token is not a refresh token) | `test_refresh_rotation_and_csrf_header`, `test_access_token_cannot_be_used_as_refresh_and_vice_versa` |
 | 8 | **CSRF** | bearer tokens are not ambient credentials; the only cookie-authenticated endpoints require a non-simple header | `…csrf_header` |
@@ -41,6 +41,8 @@ them, with the tests that pin each control down.
 | 15 | **Information disclosure through errors** | uniform error envelope; unhandled exceptions are logged with a request id and returned as a generic `500`; validation errors never echo input | `test_invalid_email_rejected_without_echoing_input` |
 | 16 | **Dependency / supply-chain risk** | few direct dependencies; Dependabot; `pip-audit` and `npm audit` in CI; non-root, read-only-rootfs container with all capabilities dropped | `ci.yml`, `docker-compose.yml` |
 | 17 | **Race conditions in state changes** | session exit runs *before* the response is sent (`scope="function"`), covered by a real-socket test; triage updates and audit events share a transaction | `test_real_server.py` |
+| 27 | **Account enumeration through invitations** | adding a member reveals whether an e-mail has an active account, so it needs the maintainer role and is limited to 30 per hour per user | `test_inviting_is_rate_limited` |
+| 28 | **Quota evasion / resource exhaustion by one tenant** | project and daily-scan quotas are charged to the *owner* (members cannot add capacity), also for webhook- and repository-triggered scans; `429` carries `Retry-After`; a cap on active scans per project and on members | `TestQuotas` |
 | 18 | **Metrics exposure** | optional bearer token for `/metrics` | `test_metrics_endpoint_can_be_protected_with_a_token` |
 | 23 | **SSRF through an alert webhook URL** | same rules as repository URLs (https only, no credentials, canonical IPs, public addresses only, optional allow-list), and the request is **pinned to the addresses that were just validated** - the connection goes to that IP while TLS still checks the host name - so DNS rebinding between check and send cannot redirect it; redirects are never followed; responses are size-capped and never stored | `test_notifications.py::TestNetguard`, `TestChannelApi`, `TestDeliveryDiscipline` |
 | 24 | **The server as a spam relay / harassment tool** | e-mail goes only to the project owner's own address (a recipient in the request is ignored); per-channel hourly cap; channel cap per project; the test endpoint is rate-limited | `TestEmail`, `test_hourly_cap_skips_and_records_it` |
@@ -54,6 +56,9 @@ them, with the tests that pin each control down.
 ## What the platform does *not* protect against
 
 * A malicious **administrator** (admins can read every project).
+* A malicious **maintainer** of a project: they can read it, change its settings and alerts (including pointing alerts and the
+  repository at other allowed hosts) and remove other members. Grant maintainer only to people you trust with the project.
+* Project ownership cannot be transferred, and sign-in is by password only; single sign-on (OIDC) is a roadmap item.
 * Compromise of the host or database.
 * The scan sandbox is process isolation with timeouts, **not** a container/VM boundary. Parsing untrusted Python is
   safe by construction (nothing is executed), but if you analyse hostile code at scale, run workers in a dedicated,

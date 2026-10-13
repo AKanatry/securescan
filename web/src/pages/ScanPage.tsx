@@ -10,11 +10,12 @@ import { AttackSurface } from "@/components/surface/AttackSurface";
 import { ConfidenceDots, EmptyState, Grade, PageHeader, SeverityBadge, Skeleton, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { useToast } from "@/context/toast";
 import { basename, dirname, duration, plural, relativeTime } from "@/lib/format";
+import { atLeast } from "@/lib/roles";
 import { STATUS_LABEL } from "@/lib/severity";
 
 const PAGE = 40;
 
-function ProgressBanner({ scan }: { scan: ScanDetail }) {
+function ProgressBanner({ scan, canCancel }: { scan: ScanDetail; canCancel: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const cancel = useMutation({
@@ -34,7 +35,7 @@ function ProgressBanner({ scan }: { scan: ScanDetail }) {
           <strong>{stage === 0 ? "Waiting for a worker…" : "Analysing your code…"}</strong>
           <p className="muted">Parsing modules, building control-flow graphs and propagating taint through function summaries.</p>
         </div>
-        <button className="btn btn--sm" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+        <button className="btn btn--sm" onClick={() => cancel.mutate()} disabled={cancel.isPending || !canCancel} title={canCancel ? undefined : "Needs the developer role"}>
           <Square /> Cancel
         </button>
       </div>
@@ -125,7 +126,7 @@ export function ScanPage() {
         }
       />
 
-      {(scan.status === "queued" || scan.status === "running") && <ProgressBanner scan={scan} />}
+      {(scan.status === "queued" || scan.status === "running") && <ProgressBanner scan={scan} canCancel={atLeast(projectQ.data?.role, "developer")} />}
 
       {scan.status === "failed" && (
         <div className="alert alert--danger" role="alert">
@@ -168,7 +169,7 @@ export function ScanPage() {
             </details>
           )}
           <AttackSurface scanId={scan.id} />
-          <Explorer scan={scan} aiEnabled={projectQ.data?.ai_enabled ?? false} />
+          <Explorer scan={scan} aiEnabled={projectQ.data?.ai_enabled ?? false} canEdit={atLeast(projectQ.data?.role, "developer")} />
         </>
       )}
     </>
@@ -185,7 +186,7 @@ function useDebounced<T>(value: T, ms = 250): T {
   return v;
 }
 
-function Explorer({ scan, aiEnabled }: { scan: ScanDetail; aiEnabled: boolean }) {
+function Explorer({ scan, aiEnabled, canEdit }: { scan: ScanDetail; aiEnabled: boolean; canEdit: boolean }) {
   const [params, setParams] = useSearchParams();
   const sev = params.getAll("sev") as Severity[];
   const status = params.get("status") ?? "active";
@@ -391,7 +392,7 @@ function Explorer({ scan, aiEnabled }: { scan: ScanDetail; aiEnabled: boolean })
 
       <div className="explorer-detail">
         {selected ? (
-          <FindingDetailPanel key={selected.id} summary={selected} aiEnabled={aiEnabled} onClose={() => select(null)} />
+          <FindingDetailPanel key={selected.id} summary={selected} aiEnabled={aiEnabled} canEdit={canEdit} onClose={() => select(null)} />
         ) : (
           <div className="detail-placeholder">
             <EmptyState icon={<FileSearch />} title="Select a finding">

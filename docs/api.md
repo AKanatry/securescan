@@ -43,6 +43,9 @@ production). All bodies are JSON except the scan upload (`multipart/form-data`) 
 | `PATCH/DELETE /notifications/{id}` | change name, target, triggers, minimum severity, `enabled` · remove |
 | `POST /notifications/{id}/test` | send a test message now and return the delivery result (10 per minute per user) |
 | `POST /notifications/{id}/secret` · `GET /notifications/{id}/deliveries` | rotate a webhook's signing secret · the last 50 delivery attempts |
+| `GET/POST /projects/{id}/members` | list the team (owner first, plus the caller's `your_role`) · add an existing account by e-mail with a role `viewer\|developer\|maintainer` (maintainer; 30 per hour) |
+| `PATCH/DELETE /projects/{id}/members/{user_id}` | change a role · remove a member (maintainer); anyone can remove themselves to leave |
+| `GET /quota` | the caller's usage against the project and scan quotas (`limit` 0 = unlimited) |
 | `GET /projects/{id}/fixed` | findings that disappeared, with first-seen/fixed timestamps |
 | `GET /scans/{id}` | status, stats, severity counts, grade, new/fixed deltas, diagnostics |
 | `POST /scans/{id}/cancel` · `DELETE /scans/{id}` | cancel a running scan · delete a finished one |
@@ -58,6 +61,23 @@ production). All bodies are JSON except the scan upload (`multipart/form-data`) 
 | `POST /playground/scan` | scan a snippet without persisting anything |
 | `GET /dashboard` | aggregate posture across the user's projects |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | liveness, readiness (checks the DB), Prometheus metrics (optional bearer token) |
+
+## Roles
+
+Every project has one **owner** (its creator) and any number of **members**. A request needs a minimum role on the project; a
+caller with *no* access gets `404` (a project's existence is not revealed), a member whose role is too low gets `403` with
+the role that is needed. Platform admins act as owners everywhere.
+
+| Role | Can |
+|---|---|
+| **viewer** | read the project, scans, findings, data flow, source and exports; see the team |
+| **developer** | + upload ZIPs, scan the repository, cancel scans, triage findings, AI explanations and fix verification |
+| **maintainer** | + project settings, repository and webhook, alert channels, members, delete scans |
+| **owner** | + delete the project (only the creator; ownership cannot be granted or transferred yet) |
+
+Quotas (`QUOTA_MAX_PROJECTS`, `QUOTA_MAX_SCANS_PER_DAY`) are charged to the project **owner**: `403` when an account owns too
+many projects, `429` with `Retry-After` when a project owner's projects reached the daily scan limit (collaborators' scans
+and webhook-triggered scans count too).
 
 ## Upload limits
 

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from securescan.model import Severity
 from securescan_server import netguard
-from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
+from securescan_server.deps import AppContext, current_user, get_ctx, get_session, project_access
 from securescan_server.models import NotificationChannel, NotificationDelivery, User
 from securescan_server.schemas import ChannelIn, ChannelList, ChannelOut, ChannelPatch, DeliveryOut
 
@@ -50,14 +50,14 @@ def owned_channel(channel_id: str, user: User, db: Session) -> NotificationChann
     channel = db.get(NotificationChannel, channel_id)
     if channel is None:
         raise HTTPException(404, "notification channel not found")
-    owned_project(channel.project_id, user, db)  # a foreign project is indistinguishable from a missing one
+    project_access(channel.project_id, user, db, "maintainer")  # a foreign project is indistinguishable from a missing one
     return channel
 
 
 @router.get("/api/projects/{project_id}/notifications", response_model=ChannelList)
 def list_channels(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                   db: Session = Depends(get_session, scope="function")) -> ChannelList:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     rows = db.scalars(select(NotificationChannel).where(NotificationChannel.project_id == p.id)
                       .order_by(NotificationChannel.created_at))
     return ChannelList(email_available=bool(ctx.settings.smtp_host), email_address=p.owner.email,
@@ -67,7 +67,7 @@ def list_channels(project_id: str, user: User = Depends(current_user), ctx: AppC
 @router.post("/api/projects/{project_id}/notifications", response_model=ChannelOut, status_code=201)
 def create_channel(project_id: str, body: ChannelIn, user: User = Depends(current_user),
                    ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> ChannelOut:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     count = db.scalar(select(func.count()).select_from(NotificationChannel)
                       .where(NotificationChannel.project_id == p.id)) or 0
     if count >= ctx.settings.notify_max_channels_per_project:

@@ -174,6 +174,52 @@ test("command palette navigates", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Rules" })).toBeVisible();
 });
 
+test("sharing: a viewer sees the project read-only, and can leave it", async ({ page, request }) => {
+  const VIEWER = "viewer@example.com";
+  const reg = await request.post("/api/auth/register", { data: { email: VIEWER, password: PASSWORD, display_name: "Vera Viewer" } });
+  expect(reg.ok()).toBeTruthy();
+
+  // the owner adds her as a viewer
+  await login(page);
+  await page.goto("/projects");
+  await page.locator("h2", { hasText: "e2e-project" }).click();
+  await page.getByRole("tab", { name: /Settings/ }).click();
+  await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
+  await page.locator("#member-email").fill(VIEWER);
+  await page.getByRole("button", { name: "Add member" }).click();
+  await expect(page.getByRole("list", { name: "Project members" }).getByText("Vera Viewer")).toBeVisible();
+  await signOut(page);
+
+  // she signs in: the project is listed as shared, and nothing offers what a viewer cannot do
+  await page.goto("/login");
+  await page.fill("#email", VIEWER);
+  await page.fill("#password", PASSWORD);
+  await page.click("button[type=submit]");
+  await expect(page.getByRole("button", { name: /Account menu/ })).toBeVisible();
+  await page.goto("/projects");
+  await expect(page.getByText(`shared by ${EMAIL}`)).toBeVisible();
+  await page.locator("h2", { hasText: "e2e-project" }).click();
+  await expect(page.getByRole("tab", { name: /Settings/ })).toBeVisible();
+  const projectUrl = page.url();
+  await expect(page.getByText(/Drop a \.zip/)).toHaveCount(0);
+  await expect(page.getByText(/need the developer role/)).toBeVisible();
+  await page.getByRole("link", { name: /Latest findings/ }).click();
+  await page.locator(".finding-row").first().click();
+  await page.getByRole("tab", { name: /Triage/ }).click();
+  await expect(page.getByText(/read triage decisions but not change them/)).toBeVisible();
+  await page.goto(projectUrl);
+  await page.getByRole("tab", { name: /Settings/ }).click();
+  await expect(page.getByText(/Your role on this project is/)).toContainText("viewer");
+  await expect(page.getByRole("heading", { name: "Git repository" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Alerts" })).toHaveCount(0);
+
+  // and she can leave
+  await page.getByRole("button", { name: /Leave this project/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.locator("h2", { hasText: "e2e-project" })).toHaveCount(0);
+});
+
 test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
   const scan = async (page: Page) =>
     new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -210,9 +256,10 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await page.locator("#ch-name").fill("Local test hook");
       await page.getByRole("button", { name: "Add channel" }).click();
       const channels = page.getByRole("list", { name: "Alert channels" });
-      await expect(channels.getByText("Local test hook")).toBeVisible();
-      await page.getByRole("button", { name: /Send a test message to Local test hook/ }).click();
-      await expect(channels.getByText(/Last delivery failed/)).toBeVisible();
+      const hook = channels.getByRole("listitem").filter({ hasText: "Local test hook" }).last(); // the dark run left one too
+      await expect(hook).toBeVisible();
+      await hook.getByRole("button", { name: /Send a test message/ }).click();
+      await expect(hook.getByText(/Last delivery failed/)).toBeVisible();
       await check("project/settings (alert channel)");
       await page.getByRole("tab", { name: /Scans/ }).click();
       await page.getByRole("link", { name: /Latest findings/ }).click();

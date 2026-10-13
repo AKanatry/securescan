@@ -65,6 +65,28 @@ export interface Repository {
   webhook_secret: string | null;
 }
 
+export type Role = "viewer" | "developer" | "maintainer" | "owner";
+
+export interface Member {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: Role;
+  added_at: string | null;
+}
+
+export interface MemberList {
+  your_role: Role;
+  members: Member[];
+  /** role -> what it allows, lowest first */
+  roles: Record<Role, string>;
+}
+
+export interface Quota {
+  projects: { used: number; limit: number };
+  scans_24h: { used: number; limit: number };
+}
+
 export type ChannelKind = "slack" | "webhook" | "email";
 export type ChannelTrigger = "new_findings" | "grade_drop" | "scan_failed";
 
@@ -110,6 +132,9 @@ export interface Project {
   settings: ProjectSettings;
   repo_url?: string | null;
   repo_branch?: string | null;
+  /** the caller's role on this project */
+  role?: Role;
+  owner_email?: string | null;
   created_at: string;
   latest_scan: ScanSummary | null;
   grade: string | null;

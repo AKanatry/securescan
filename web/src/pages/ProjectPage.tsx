@@ -4,14 +4,17 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import type { Project, ProjectSettings, Severity } from "@/api/types";
+import { MembersCard } from "@/components/project/MembersCard";
 import { NotificationsCard } from "@/components/project/NotificationsCard";
 import { RepositoryCard, ScanRepositoryButton } from "@/components/project/RepositoryCard";
 import { UploadCard } from "@/components/project/UploadCard";
 import { SeverityBar } from "@/components/charts/SeverityBar";
 import { Sparkline } from "@/components/charts/small";
 import { EmptyState, Field, Grade, Modal, PageHeader, Skeleton, Spinner, Tabs } from "@/components/ui/primitives";
+import { useAuth } from "@/context/auth";
 import { useToast } from "@/context/toast";
 import { duration, fullDate, plural, relativeTime } from "@/lib/format";
+import { atLeast, ROLE_LABEL } from "@/lib/roles";
 import { SEVERITY_META, totalOf } from "@/lib/severity";
 
 function ScansTab({ project }: { project: Project }) {
@@ -116,6 +119,7 @@ function FixedTab({ project }: { project: Project }) {
 }
 
 function SettingsTab({ project }: { project: Project }) {
+  const { user } = useAuth();
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
@@ -156,10 +160,24 @@ function SettingsTab({ project }: { project: Project }) {
     },
   });
 
+  const role = project.role;
+  if (!atLeast(role, "maintainer")) {
+    return (
+      <div className="settings">
+        <p className="secondary">
+          Your role on this project is <strong>{role ? ROLE_LABEL[role].toLowerCase() : "unknown"}</strong>: settings, the repository and alerts are managed by the project's maintainers
+          {project.owner_email ? <> (owner: {project.owner_email})</> : null}.
+        </p>
+        <MembersCard projectId={project.id} userEmail={user?.email} />
+      </div>
+    );
+  }
+
   return (
     <div className="settings">
       <RepositoryCard projectId={project.id} />
       <NotificationsCard projectId={project.id} />
+      <MembersCard projectId={project.id} userEmail={user?.email} />
       <section className="card card--pad settings-form">
         <h2>General</h2>
         <Field label="Name" htmlFor="s-name">
@@ -217,13 +235,15 @@ function SettingsTab({ project }: { project: Project }) {
         </div>
       </section>
 
-      <section className="card card--pad danger-zone">
-        <h2>Danger zone</h2>
-        <p className="secondary">Deleting a project removes all its scans, findings, triage history and stored sources.</p>
-        <button className="btn btn--danger" onClick={() => setConfirm(true)}>
-          <Trash2 /> Delete project
-        </button>
-      </section>
+      {atLeast(role, "owner") && (
+        <section className="card card--pad danger-zone">
+          <h2>Danger zone</h2>
+          <p className="secondary">Deleting a project removes all its scans, findings, triage history and stored sources.</p>
+          <button className="btn btn--danger" onClick={() => setConfirm(true)}>
+            <Trash2 /> Delete project
+          </button>
+        </section>
+      )}
 
       {confirm && (
         <Modal
@@ -276,7 +296,7 @@ export function ProjectPage() {
         subtitle={p.description || undefined}
         actions={
           <>
-            {p.repo_url && <ScanRepositoryButton projectId={p.id} />}
+            {p.repo_url && atLeast(p.role, "developer") && <ScanRepositoryButton projectId={p.id} />}
             {latest && (
               <Link className="btn" to={`/scans/${latest.id}`}>
                 Latest findings ({totalOf(p.active_counts)})
@@ -297,7 +317,13 @@ export function ProjectPage() {
           </div>
         </div>
       )}
-      <UploadCard project={p} />
+      {atLeast(p.role, "developer") ? (
+        <UploadCard project={p} />
+      ) : (
+        <p className="secondary" style={{ marginBottom: 20 }}>
+          You can read this project's scans and findings. Running scans and triage need the developer role.
+        </p>
+      )}
       <Tabs
         label="Project sections"
         value={tab}

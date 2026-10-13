@@ -13,10 +13,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from securescan.config import Config, ConfigError
-from securescan_server import scoring
+from securescan_server import quota, scoring
 from securescan_server.archive import ArchiveError, extract_zip
-from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
-from securescan_server.models import FindingState, Project, Scan, User
+from securescan_server.deps import (
+    AppContext,
+    accessible_projects,
+    current_user,
+    get_ctx,
+    get_session,
+    project_access,
+    role_of,
+)
+from securescan_server.models import FindingState, Project, ProjectMember, Scan, User
 from securescan_server.queries import active_counts, latest_scans, weighted_risk, weighted_risks
 from securescan_server.runner import SAFE_CONFIG_KEYS, sanitize_config
 from securescan_server.schemas import Page, ProjectIn, ProjectOut, ProjectPatch, ScanDetail, ScanSummary
@@ -36,9 +44,10 @@ def validate_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dict[str, int] | None = None,
-                risk: float | None = None, scan_count: int | None = None) -> ProjectOut:
+                risk: float | None = None, scan_count: int | None = None, role: str = "owner") -> ProjectOut:
     """``counts``, ``risk`` and ``scan_count`` can be supplied by a caller that batched them for many projects."""
     out = ProjectOut.model_validate(p)
+    out.role, out.owner_email = role, p.owner.email
     if latest is not None:
         out.latest_scan = ScanSummary.model_validate(latest)
         out.active_counts = counts if counts is not None else active_counts(db, [latest.id])[latest.id]
@@ -50,11 +59,9 @@ def project_out(db: Session, p: Project, latest: Scan | None = None, counts: dic
 
 @router.get("", response_model=list[ProjectOut])
 def list_projects(user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[ProjectOut]:
-    stmt = select(Project).order_by(Project.created_at.desc())
-    if user.role != "admin":
-        stmt = stmt.where(Project.owner_id == user.id)
-    projects = list(db.scalars(stmt))
+    projects = list(db.scalars(accessible_projects(user).order_by(Project.created_at.desc())))
     pids = [p.id for p in projects]
+    roles = {m.project_id: m.role for m in db.scalars(select(ProjectMember).where(ProjectMember.user_id == user.id))}
     latest = latest_scans(db, pids)
     latest_ids = [s.id for s in latest.values()]
     counts = active_counts(db, latest_ids)
@@ -62,12 +69,15 @@ def list_projects(user: User = Depends(current_user), db: Session = Depends(get_
     totals = dict(db.execute(select(Scan.project_id, func.count()).where(Scan.project_id.in_(pids))
                              .group_by(Scan.project_id)).all()) if pids else {}
     return [project_out(db, p, latest.get(p.id), counts.get(latest[p.id].id) if p.id in latest else None,
-                        risks.get(latest[p.id].id) if p.id in latest else None, totals.get(p.id, 0))
+                        risks.get(latest[p.id].id) if p.id in latest else None, totals.get(p.id, 0),
+                        "owner" if user.role == "admin" or p.owner_id == user.id else roles.get(p.id, "viewer"))
             for p in projects]
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
-def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> ProjectOut:
+def create_project(body: ProjectIn, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
+                   db: Session = Depends(get_session, scope="function")) -> ProjectOut:
+    quota.check_project_quota(db, ctx.settings, user)
     p = Project(owner_id=user.id, name=body.name, description=body.description, ai_enabled=body.ai_enabled,
                 settings=validate_settings(body.settings))
     db.add(p)
@@ -81,15 +91,15 @@ def create_project(body: ProjectIn, user: User = Depends(current_user), db: Sess
 
 @router.get("/{project_id}", response_model=ProjectOut)
 def get_project(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> ProjectOut:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db)
     latest = latest_scans(db, [p.id]).get(p.id)
-    return project_out(db, p, latest)
+    return project_out(db, p, latest, role=role_of(p, user, db) or "viewer")
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
 def update_project(project_id: str, body: ProjectPatch, user: User = Depends(current_user),
                    db: Session = Depends(get_session, scope="function")) -> ProjectOut:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "maintainer")
     if body.name is not None:
         p.name = body.name.strip()
     if body.description is not None:
@@ -103,13 +113,13 @@ def update_project(project_id: str, body: ProjectPatch, user: User = Depends(cur
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "you already have a project with this name") from None
-    return project_out(db, p, latest_scans(db, [p.id]).get(p.id))
+    return project_out(db, p, latest_scans(db, [p.id]).get(p.id), role=role_of(p, user, db) or "viewer")
 
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
                    db: Session = Depends(get_session, scope="function")) -> None:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "owner")
     scan_ids = list(db.scalars(select(Scan.id).where(Scan.project_id == p.id)))
     db.delete(p)
     db.flush()
@@ -120,7 +130,7 @@ def delete_project(project_id: str, user: User = Depends(current_user), ctx: App
 @router.get("/{project_id}/scans", response_model=Page[ScanSummary])
 def list_scans(project_id: str, limit: int = 20, offset: int = 0, user: User = Depends(current_user),
                db: Session = Depends(get_session, scope="function")) -> Page[ScanSummary]:
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db)
     limit = max(1, min(limit, 100))
     total = db.scalar(select(func.count()).select_from(Scan).where(Scan.project_id == p.id)) or 0
     rows = db.scalars(select(Scan).where(Scan.project_id == p.id).order_by(Scan.created_at.desc())
@@ -139,7 +149,8 @@ async def create_scan(
     db: Session = Depends(get_session, scope="function"),
 ) -> ScanDetail:
     """Upload a ZIP of a Python code base; analysis runs in the background."""
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db, "developer")
+    quota.check_scan_quota(db, ctx.settings, p.owner)
     limit = ctx.settings.max_upload_mb * 1024 * 1024
     tmp_dir = Path(tempfile.mkdtemp(prefix="ss-upload-"))
     try:
@@ -175,7 +186,7 @@ async def create_scan(
 @router.get("/{project_id}/fixed")
 def fixed_findings(project_id: str, user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> list[dict]:
     """Findings that disappeared in a later scan, with time-to-fix."""
-    p = owned_project(project_id, user, db)
+    p = project_access(project_id, user, db)
     rows = db.scalars(select(FindingState).where(FindingState.project_id == p.id, FindingState.status == "fixed")
                       .order_by(FindingState.fixed_at.desc()).limit(200))
     return [{"fingerprint": s.fingerprint, "rule_id": s.rule_id, "title": s.title, "file": s.file,

@@ -9,6 +9,10 @@ import type {
   ProjectSettings,
   Repository,
   ChannelKind,
+  Member,
+  MemberList,
+  Quota,
+  Role,
   ChannelList,
   ChannelTrigger,
   Delivery,
@@ -181,6 +185,13 @@ export const api = {
   rotateWebhookSecret: (id: string) => request<Repository>("POST", `/api/projects/${id}/repository/webhook-secret`),
   scanRepository: (id: string, audit = false) =>
     request<ScanDetail>("POST", `/api/projects/${id}/scans/repository`, { json: { audit } }),
+  members: (id: string) => request<MemberList>("GET", `/api/projects/${id}/members`),
+  addMember: (id: string, email: string, role: Exclude<Role, "owner">) =>
+    request<Member>("POST", `/api/projects/${id}/members`, { json: { email, role } }),
+  setMemberRole: (id: string, userId: string, role: Exclude<Role, "owner">) =>
+    request<Member>("PATCH", `/api/projects/${id}/members/${userId}`, { json: { role } }),
+  removeMember: (id: string, userId: string) => request<void>("DELETE", `/api/projects/${id}/members/${userId}`),
+  quota: () => request<Quota>("GET", "/api/quota"),
   channels: (id: string) => request<ChannelList>("GET", `/api/projects/${id}/notifications`),
   createChannel: (
     id: string,

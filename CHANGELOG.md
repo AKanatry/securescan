@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Teams: a project can be shared with other accounts by e-mail with a role - **viewer** (read), **developer** (+ scan, triage, AI),
+  **maintainer** (+ settings, repository, alerts, members, delete scans) - the creator stays **owner**. All access checks now go
+  through one function that distinguishes "no access" (404) from "role too low" (403). Shared projects appear in the project
+  list and dashboard with the caller's role; the web UI hides what a role cannot do (upload, triage, AI, settings) and members
+  can leave. Migration `0005_project_members`
+- Quotas: per owner, `QUOTA_MAX_PROJECTS` (403) and `QUOTA_MAX_SCANS_PER_DAY` (429 + `Retry-After`; collaborator-, repository- and
+  webhook-triggered scans count), admins exempt, `GET /api/quota` for usage
 - Alerts: a project can notify Slack-compatible webhooks, a signed generic webhook (HMAC-SHA256) or its owner by e-mail when a
   scan brings **new findings** at or above a severity, the **grade drops**, or a **scan fails** (the first scan is a baseline).
   Channels have a test button and a delivery log. Delivery is hardened: public hosts only, the request is pinned to the

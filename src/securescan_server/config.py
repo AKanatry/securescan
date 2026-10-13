@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     git_allow_private_hosts: bool = False  # loopback / private / link-local targets are refused unless set
     git_allow_insecure_http: bool = False  # plain http:// remotes
     git_allow_local_paths: bool = False  # file:// remotes and absolute paths (tests, air-gapped mirrors)
+    quota_max_projects: int = 100  # per account (the owner); 0 = unlimited, platform admins are exempt
+    quota_max_scans_per_day: int = 500  # per project owner, over a sliding 24 hours, collaborators' scans included
     max_active_scans_per_project: int = 5  # queued + running; protects the workers from a webhook flood
     webhook_rate_limit: int = 30  # deliveries ...
     webhook_rate_window_seconds: int = 60  # ... per window per project

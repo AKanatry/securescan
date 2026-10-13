@@ -13,8 +13,15 @@ from sqlalchemy.orm import Session
 from securescan import Config, Scanner
 from securescan.rules.catalog import RULES_BY_NAME, all_rules, get_rule
 from securescan_server import scoring
-from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
-from securescan_server.models import FULL_SCAN_TYPES, FindingRecord, FindingState, Project, Scan, User
+from securescan_server.deps import (
+    AppContext,
+    accessible_projects,
+    client_key,
+    current_user,
+    get_ctx,
+    get_session,
+)
+from securescan_server.models import FULL_SCAN_TYPES, FindingRecord, FindingState, Scan, User
 from securescan_server.queries import SEV_LABELS, active_counts, recent_scans, weighted_risk, weighted_risks
 from securescan_server.schemas import DashboardOut, ProjectHealth, QueueItem, RuleOut, SnippetIn
 from securescan_server.service import ACTIVE_STATUSES
@@ -54,10 +61,7 @@ def playground(body: SnippetIn, user: User = Depends(current_user), ctx: AppCont
 
 @router.get("/api/dashboard", response_model=DashboardOut)
 def dashboard(user: User = Depends(current_user), db: Session = Depends(get_session, scope="function")) -> DashboardOut:
-    stmt = select(Project)
-    if user.role != "admin":
-        stmt = stmt.where(Project.owner_id == user.id)
-    projects = list(db.scalars(stmt))
+    projects = list(db.scalars(accessible_projects(user)))
     pids = [p.id for p in projects]
     names = {p.id: p.name for p in projects}
     history = recent_scans(db, pids, 8)

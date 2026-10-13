@@ -26,6 +26,7 @@ from securescan_server.notify import Notifier
 from securescan_server.routes import (
     auth,
     findings,
+    members,
     misc,
     notifications,
     projects,
@@ -156,7 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.exception("unhandled error: %s", type(exc).__name__)
         return error(500, "internal_error", "an unexpected error occurred")
 
-    for module in (auth, projects, repository, notifications, scans, findings, misc, webhooks):
+    for module in (auth, projects, members, repository, notifications, scans, findings, misc, webhooks):
         app.include_router(module.router)
 
     _mount_spa(app, settings.web_dist)

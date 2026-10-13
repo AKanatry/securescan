@@ -13,7 +13,7 @@ const LIKELIHOOD = {
   high: { text: "Possible false positive", cls: "badge--good" },
 } as const;
 
-export function AiPanel({ finding, aiEnabled }: { finding: FindingDetail; aiEnabled: boolean }) {
+export function AiPanel({ finding, aiEnabled, canEdit = true }: { finding: FindingDetail; aiEnabled: boolean; canEdit?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const ai = finding.ai;
@@ -59,9 +59,11 @@ export function AiPanel({ finding, aiEnabled }: { finding: FindingDetail; aiEnab
             ? " The code excerpt is sent to the AI provider with credentials redacted."
             : " Uses SecureScan's built-in knowledge base; nothing leaves your server."}
         </p>
-        <button className="btn btn--primary" onClick={() => explain.mutate(false)} disabled={explain.isPending}>
+        <button className="btn btn--primary" onClick={() => explain.mutate(false)} disabled={explain.isPending || !canEdit}
+          title={canEdit ? undefined : "Needs the developer role"}>
           {explain.isPending ? <Spinner label="Generating" /> : <Sparkles />} Explain with AI
         </button>
+        {!canEdit && <p className="field-hint">Generating explanations needs the developer role on this project.</p>}
       </div>
     );
   }
@@ -74,7 +76,7 @@ export function AiPanel({ finding, aiEnabled }: { finding: FindingDetail; aiEnab
           <Bot aria-hidden /> {ai.provider === "offline" ? "Built-in analysis" : (ai.model ?? ai.provider)}
         </span>
         <span className="muted">generated {relativeTime(ai.generated_at)}</span>
-        <button className="btn btn--ghost btn--sm" onClick={() => explain.mutate(true)} disabled={explain.isPending} style={{ marginLeft: "auto" }}>
+        <button className="btn btn--ghost btn--sm" onClick={() => explain.mutate(true)} disabled={explain.isPending || !canEdit} style={{ marginLeft: "auto" }}>
           {explain.isPending ? <Spinner label="Regenerating" /> : <RefreshCw />} Regenerate
         </button>
       </div>
@@ -126,7 +128,7 @@ export function AiPanel({ finding, aiEnabled }: { finding: FindingDetail; aiEnab
                 introducing new ones.
               </p>
             )}
-            <button className="btn btn--sm" onClick={() => verify.mutate()} disabled={verify.isPending}>
+            <button className="btn btn--sm" onClick={() => verify.mutate()} disabled={verify.isPending || !canEdit} title={canEdit ? undefined : "Needs the developer role"}>
               {verify.isPending ? <Spinner label="Verifying" /> : <FlaskConical />} {ai.verification ? "Re-verify" : "Verify fix"}
             </button>
           </div>

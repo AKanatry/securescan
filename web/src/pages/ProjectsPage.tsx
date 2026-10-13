@@ -7,6 +7,7 @@ import { SeverityBar } from "@/components/charts/SeverityBar";
 import { EmptyState, Field, Grade, Modal, PageHeader, Skeleton } from "@/components/ui/primitives";
 import { useToast } from "@/context/toast";
 import { plural, relativeTime } from "@/lib/format";
+import { ROLE_LABEL } from "@/lib/roles";
 import { totalOf } from "@/lib/severity";
 
 export function CreateProjectModal({ onClose }: { onClose: () => void }) {
@@ -109,6 +110,11 @@ export function ProjectsPage() {
                 <div className="project-card-title">
                   <h2 className="truncate">{p.name}</h2>
                   <p className="muted truncate">{p.description || "No description"}</p>
+                  {p.role && p.role !== "owner" && (
+                    <p className="muted truncate project-shared">
+                      <span className="badge badge--neutral badge--plain">{ROLE_LABEL[p.role]}</span> shared by {p.owner_email}
+                    </p>
+                  )}
                 </div>
               </div>
               {p.latest_scan ? (

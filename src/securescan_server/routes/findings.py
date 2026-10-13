@@ -16,7 +16,7 @@ from securescan_server.ai.offline import mechanical_fix
 from securescan_server.ai.redact import redact
 from securescan_server.ai.verify import verify_fix
 from securescan_server.db import utcnow
-from securescan_server.deps import AppContext, current_user, get_ctx, get_session, owned_project
+from securescan_server.deps import AppContext, current_user, get_ctx, get_session, project_access
 from securescan_server.models import FindingRecord, FindingState, Project, TriageEvent, User
 from securescan_server.queries import SEV_LABELS, finding_data
 from securescan_server.schemas import ExplainRequest, FindingDetail, TriageEventOut, TriageIn
@@ -27,11 +27,11 @@ CONF = {1: "low", 2: "medium", 3: "high"}
 WINDOW_BEFORE, WINDOW_AFTER = 10, 14
 
 
-def owned_finding(finding_id: str, user: User, db: Session) -> tuple[FindingRecord, Project]:
+def owned_finding(finding_id: str, user: User, db: Session, need: str = "viewer") -> tuple[FindingRecord, Project]:
     rec = db.get(FindingRecord, finding_id)
     if rec is None:
         raise HTTPException(404, "finding not found")
-    return rec, owned_project(rec.project_id, user, db)
+    return rec, project_access(rec.project_id, user, db, need)
 
 
 def to_detail(db: Session, rec: FindingRecord) -> FindingDetail:
@@ -61,7 +61,7 @@ def get_finding(finding_id: str, user: User = Depends(current_user), db: Session
 @router.post("/{finding_id}/triage", response_model=FindingDetail)
 def triage(finding_id: str, body: TriageIn, user: User = Depends(current_user),
            db: Session = Depends(get_session, scope="function")) -> FindingDetail:
-    rec, project = owned_finding(finding_id, user, db)
+    rec, project = owned_finding(finding_id, user, db, "developer")
     try:
         set_triage(db, project.id, rec.fingerprint, body.status, body.note, user.id)
     except LookupError:
@@ -105,7 +105,7 @@ def build_context(ctx: AppContext, rec: FindingRecord) -> tuple[FindingContext, 
 @router.post("/{finding_id}/explain", response_model=FindingDetail)
 def explain(finding_id: str, body: ExplainRequest | None = None, user: User = Depends(current_user),
             ctx: AppContext = Depends(get_ctx), db: Session = Depends(get_session, scope="function")) -> FindingDetail:
-    rec, project = owned_finding(finding_id, user, db)
+    rec, project = owned_finding(finding_id, user, db, "developer")
     body = body or ExplainRequest()
     if rec.ai is not None and not body.regenerate:
         return to_detail(db, rec)
@@ -141,7 +141,7 @@ def explain(finding_id: str, body: ExplainRequest | None = None, user: User = De
 @router.post("/{finding_id}/verify-fix", response_model=FindingDetail)
 def verify(finding_id: str, user: User = Depends(current_user), ctx: AppContext = Depends(get_ctx),
            db: Session = Depends(get_session, scope="function")) -> FindingDetail:
-    rec, project = owned_finding(finding_id, user, db)
+    rec, project = owned_finding(finding_id, user, db, "developer")
     fix = (rec.ai or {}).get("fixed_code")
     if not fix:
         raise HTTPException(409, "there is no suggested fix to verify; request an explanation first")

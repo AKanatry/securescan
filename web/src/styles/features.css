@@ -273,3 +273,10 @@
 .trigger-set legend { font-weight: 600; font-size: 13px; margin-bottom: 8px; padding: 0; }
 @media (max-width: 640px) { .channel { grid-template-columns: auto minmax(0, 1fr); } .channel-actions { grid-column: 1 / -1; justify-content: flex-start; } }
 
+.members { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.member { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.member-main { flex: 1; min-width: 0; }
+.member-sub { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.role-help dl { display: grid; gap: 8px; margin: 10px 0; }
+.role-help dt { font-weight: 600; } .role-help dd { margin: 0; color: var(--text-2); }
+.project-shared { font-size: 12.5px; margin-top: 4px; }

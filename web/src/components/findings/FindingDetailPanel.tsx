@@ -15,10 +15,13 @@ type Tab = "flow" | "code" | "ai" | "triage";
 export function FindingDetailPanel({
   summary,
   aiEnabled,
+  canEdit,
   onClose,
 }: {
   summary: Finding;
   aiEnabled: boolean;
+  /** developers and above may triage and use the AI assistant; viewers only read */
+  canEdit: boolean;
   onClose?: () => void;
 }) {
   const q = useQuery({ queryKey: ["finding", summary.id], queryFn: () => api.finding(summary.id) });
@@ -95,9 +98,9 @@ export function FindingDetailPanel({
         ) : tab === "code" ? (
           <CodeTab finding={f} />
         ) : tab === "ai" ? (
-          <AiPanel finding={f} aiEnabled={aiEnabled} />
+          <AiPanel finding={f} aiEnabled={aiEnabled} canEdit={canEdit} />
         ) : (
-          <TriagePanel finding={f} />
+          <TriagePanel finding={f} canEdit={canEdit} />
         )}
       </div>
     </div>
