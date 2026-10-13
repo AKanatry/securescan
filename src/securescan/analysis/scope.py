@@ -78,6 +78,9 @@ class HandlerInfo:
     # JavaScript routes: indexes of the parameters that carry attacker input (the request object, ``@Query()`` ...); empty
     # for Python, where every parameter of a decorated route is input
     request_params: tuple[int, ...] = ()
+    # JavaScript: not registered anywhere we can see, but shaped like a route handler (``(req, res) => res.send(...)``);
+    # its findings are one level less confident
+    inferred: bool = False
 
 
 @dataclass(slots=True, eq=False)

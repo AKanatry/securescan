@@ -91,6 +91,31 @@ types:
   express.Response.attachment: express.Response
 
 neutral:
+  # filled in by the server (sessions, authentication, the framework), not by the request
+  - express.Request.session
+  - express.Request.session.*
+  - express.Request.user
+  - express.Request.user.*
+  - express.Request.app
+  - express.Request.app.*
+  - express.Request.res
+  - express.Request.res.*
+  - express.Request.route
+  - express.Request.route.*
+  - fastify.FastifyRequest.user
+  - fastify.FastifyRequest.user.*
+  - fastify.FastifyRequest.session
+  - fastify.FastifyRequest.session.*
+  - fastify.FastifyRequest.server
+  - fastify.FastifyRequest.server.*
+  - fastify.FastifyRequest.log
+  - fastify.FastifyRequest.log.*
+  - koa.Context.state
+  - koa.Context.state.*
+  - koa.Context.session
+  - koa.Context.session.*
+  - koa.Context.app
+  - koa.Context.app.*
   - console.*
   - Array.isArray
   - Number.isInteger

@@ -364,3 +364,82 @@ def test_option_values_and_labels_are_not_credentials(code):
 ])
 def test_real_looking_credentials_are_found(code):
     assert "SS040" in ids(code)
+
+
+@pytest.mark.parametrize("guard", [
+    "if (name.includes('/') || name.includes('..')) { return res.sendStatus(400); }",
+    "if (name.indexOf('..') !== -1) { return res.sendStatus(400); }",
+    "if (!(name.indexOf('/') === -1)) { return res.sendStatus(400); }",
+])
+def test_a_value_without_slashes_or_dots_cannot_climb_out_of_a_directory(guard):
+    body = f"const name = String(req.params.name);\n{guard}\nfs.readFile('./files/' + name, () => {{}});"
+    assert ids(express(body)) == set()
+
+
+def test_a_slash_check_in_the_wrong_direction_is_no_guard():
+    body = "const name = String(req.params.name);\nif (name.includes('..')) { fs.readFile('./files/' + name, () => {}); }"
+    assert "SS004" in ids(express(body))
+
+
+# ---------------------------------------------------------------------------------------------- found by the blind evaluation
+FACTORY_FILES = {
+    "routes/login.js": "const { exec } = require('child_process');\n"
+                       "exports.login = function () { return (req, res) => { exec('who ' + req.body.user); }; };\n"
+                       "exports.noop = function () { return (req, res) => { res.end(); }; };\n",
+}
+
+
+@pytest.mark.parametrize("registration", [
+    "app.post('/login', login.login());",
+    "app.post('/login', wrap(login.login()));",
+    "app.post('/login', limiter(), wrap(login.noop()), login.login());",
+])
+def test_handler_factories_and_wrappers_are_followed(registration):
+    files = {**FACTORY_FILES, "server.js": "const express = require('express');\nconst login = require('./routes/login');\n"
+                                            "const wrap = (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch(next);\n"
+                                            f"const limiter = () => (req, res, next) => next();\nconst app = express();\n{registration}\n"}
+    found = scan_project(files).findings
+    assert [(f.rule_id, f.location.file) for f in found] == [("SS002", "routes/login.js")]
+
+
+@pytest.mark.parametrize("expr", ["req.session.count", "req.user.name", "req.app.locals.title", "req.session.returnTo"])
+def test_attributes_the_server_fills_in_are_not_request_input(expr):
+    assert ids(express(f"res.send('<p>' + {expr} + '</p>');")) == set()
+
+
+def test_request_data_is_still_input_next_to_server_state():
+    assert "SS006" in ids(express("res.send('<p>' + req.user.name + req.query.q + '</p>');"))
+
+
+@pytest.mark.parametrize(("target", "flagged"), [
+    ("'/products/' + req.params.id", False),
+    ("`/auth/${req.params.p}`", False),
+    ("'/' + req.params.id", True),
+    ("req.params.id", True),
+    (r"'/\\' + req.params.id", True),
+])
+def test_a_redirect_with_a_fixed_path_prefix_stays_on_the_site(target, flagged):
+    assert ("SS009" in ids(express(f"res.redirect({target});"))) is flagged
+
+
+def test_a_function_shaped_like_a_handler_is_a_less_confident_entry_point():
+    src = ("const { exec } = require('child_process');\n"
+           "exports.run = function (req, res) { exec('ls ' + req.query.dir); res.end(); };\n"
+           "exports.helper = function (req, other) { exec('ls ' + req.query.dir); };\n")
+    found = scan(src, "lib.js").findings
+    assert [(f.rule_id, f.confidence.name) for f in found] == [("SS002", "MEDIUM")]
+
+
+def test_a_registered_route_keeps_its_full_confidence():
+    found = scan(express("exec('ls ' + req.query.dir);"), "app.js").findings
+    assert [(f.rule_id, f.confidence.name) for f in found] == [("SS002", "HIGH")]
+
+
+def test_an_allow_list_built_from_a_constant_table():
+    table = "const DOCS = { intro: 'intro.md', guide: 'guide.md' };\n"
+    guarded = table + "app.get('/d/:f', (req, res) => { if (!Object.values(DOCS).includes(req.params.f)) { return res.sendStatus(404); }" \
+                      " fs.readFile('./docs/' + req.params.f, () => {}); });"
+    open_ = "app.get('/d/:f', (req, res) => { fs.readFile('./docs/' + req.params.f, () => {}); });"
+    head = "const express = require('express');\nconst fs = require('fs');\nconst app = express();\n"
+    assert ids(head + guarded) == set()
+    assert "SS004" in ids(head + open_)

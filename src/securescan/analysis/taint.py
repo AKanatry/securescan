@@ -63,6 +63,14 @@ def _leading_text(node: ast.expr) -> str:
     return ""
 
 
+_PATH_RE = re.compile(r"^/[A-Za-z0-9_~%.\-]")
+
+
+def has_fixed_path(node: ast.expr | None) -> bool:
+    """True for ``"/products/" + x``: a path on this site (the second character is not a slash or backslash)."""
+    return node is not None and bool(_PATH_RE.match(_leading_text(node)))
+
+
 def has_fixed_origin(node: ast.expr | None) -> bool:
     """True for URLs like ``"https://api.example.com/" + x``: only the path can be influenced."""
     return node is not None and bool(_ORIGIN_RE.match(_leading_text(node)))
@@ -583,6 +591,8 @@ class FunctionAnalyzer:
                 return refined
         q = self.q.qualify(node)
         out = EMPTY
+        if self.m.language == "javascript" and self.spec.neutral and self.spec.neutral.match(q):
+            return EMPTY  # e.g. req.session / req.user: filled in by the server, not by the request
         if not q.startswith(UNKNOWN):
             for spec_src, how in self.spec.sources.match(q):
                 if how != NameMatcher.SUFFIX:
@@ -942,6 +952,8 @@ class FunctionAnalyzer:
             for ts, arg_node in selected:
                 if sink.vuln in _ORIGIN_VULNS and has_fixed_origin(arg_node):
                     continue
+                if sink.vuln == "open-redirect" and has_fixed_path(arg_node):
+                    continue
                 for fact in ts.values():
                     if fact.is_sanitized_for(sink.vuln):
                         continue
@@ -1031,6 +1043,9 @@ class FunctionAnalyzer:
             if cur is None or len(ps.trace) < len(cur.trace):
                 bucket[ps.key] = ps
         else:
+            h = self.fn.handler
+            if h is not None and h.inferred and fact.trust == "remote":
+                conf = {"high": "medium", "medium": "low"}.get(conf, conf)
             self.hits.append(Hit(vuln, _short(sink_name), loc, snippet, conf, fact, sink_step, self.fn.key))
 
     def check_html_return(self, s: ast.Return, ts: TaintSet) -> None:

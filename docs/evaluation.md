@@ -166,7 +166,7 @@ change left both unchanged (Python corpus 112/0/0, held-out 61/0/4, standard lib
 
 | Set | Labeled lines | First run (untuned) | After modelling the gaps it showed |
 |---|--:|---|---|
-| Tuned corpus `benchmarks/corpus/js` (Express, TypeScript services, NestJS, cross-file controllers, crypto/config) | 61 | 48 lines: TP 42 / FP 4 / FN 6 (P 0.91, R 0.88); the 13 crypto/config lines: TP 12 / FN 1 | 61 / 0 / 0 |
+| Tuned corpus `benchmarks/corpus/js` (Express, TypeScript services, NestJS, cross-file controllers, crypto/config, blind-evaluation regressions) | 65 | 48 lines: TP 42 / FP 4 / FN 6 (P 0.91, R 0.88); the 13 crypto/config lines: TP 12 / FN 1 | 65 / 0 / 0 |
 | **Held-out `benchmarks/holdout/js`** (a CommonJS blog, Fastify + Koa in ES modules, a layered TypeScript Express app, browser code) | 29 → 27⁶ | **TP 18 / FP 3 / FN 11 (P 0.86, R 0.62, F1 0.72)** | 27 / 0 / 0 |
 
 Read the second row as the honest estimate: **on code written in styles the engine had not been tuned on, the JavaScript
@@ -211,6 +211,46 @@ are skipped. The project's own React/TypeScript front end (58 files, 7.5k LOC) s
 only test-fixture secrets; a tree-sitter 0.26.0 crash that this run of real code exposed (access violation while walking a
 tree on Windows/CPython 3.14) is the reason `pyproject.toml` pins `tree-sitter>=0.25,<0.26`.
 
+#### Blind evaluation on unfamiliar projects
+
+Seven projects the engine had never been shown were cloned and scanned **before any change**, then every finding was read
+(`benchmarks/external/`, not vendored): the Express examples (`expressjs/express`, 141 files), `juice-shop/juice-shop` (TypeScript,
+655 files, 104k LOC), `sahat/hackathon-starter` (a realistic application), `gothinkster/node-express-realworld-example-app`
+(a clean application: any finding is a false positive), `snyk-labs/nodejs-goof`, `cr0hn/vulnerable-node`, `payatu/vuln-nodejs-app`.
+
+| Project | Data-flow findings, first scan | After the fixes below | What the first scan showed |
+|---|--:|--:|---|
+| Express examples | 9 (2 correct) | 2 | `res.send("..." + req.session.views)`, `req.user.name`: 7 false positives |
+| hackathon-starter | 23 (0 correct) | 1 | 17 redirects to `req.session.returnTo` or `` `/auth/${provider}` ``, 6 `fetch(url)` built from `req.user`: all false |
+| vulnerable-node | 17 (15 correct) | 16 | an allow-list through `Object.values(TABLE).includes(x)` and a redirect to `"/products/" + id` were flagged; its path-traversal seed (a handler wired dynamically) was missed |
+| vuln-nodejs-app | 10 (6 correct) | 6 | `res.send(req.user)` and paths built from `req.user.username` flagged |
+| nodejs-goof | 1 (1 correct) | 1 | - |
+| node-express-realworld-example-app (clean) | 0 | 0 | no false positive |
+| **juice-shop** | **0** | **15** | the headline gap: not one data-flow finding in 104k lines of an application full of them |
+| **Total** | **60 (24 correct, precision 0.40)** | **41 (41 correct)** | |
+
+The first scan's precision on data-flow findings was **0.40**, well below the held-out figure for Python, and almost all of it
+came from two modelling errors: the *whole request object* was treated as attacker input, including what the server stores
+on it (`req.session`, `req.user`, `req.app`), and a redirect to `"/fixed/prefix/" + x` was not recognised as staying on the
+site. The recall gap was structural: Juice Shop registers `app.post("/rest/user/login", login())` and
+`app.get(path, utils.asyncHandler(searchProducts()))`, handler *factories* and wrappers, so no function was ever recognised as a
+route. What changed (all modelling, none specific to these projects): factories and wrappers are followed to the function they
+return or wrap; `req.session`, `req.user`, `req.app` and the like (and Fastify's/Koa's equivalents) are server state; a
+redirect with a fixed leading path stays on the site; `Object.values(TABLE)` / `Object.keys(TABLE)` of a constant table is an
+allow-list; `!name.includes("/")` and `indexOf("..") === -1` rule out path traversal; and a function shaped like a handler
+(`(req, res)` that calls `res.send/json/...`) that no registration reached is an entry point one confidence level lower.
+
+Juice Shop afterwards yields both SQL injections (login, product search), both `$where` NoSQL injections, the SSRF in the
+profile-image upload, the open redirect and the path traversal in the coding-challenge endpoints (plus the same SQL
+injection in its intentionally vulnerable "code fix" snippet files, at low confidence). It still misses what needs more than
+flow tracking: the second-order `eval` of a stored user name, data handed to `vm.runInContext` through a sandbox object (its XXE
+and YAML cases), NoSQL *operator* injection, and everything client-side (Angular). These numbers are not a recall
+estimate: the projects have no complete list of their flaws.
+
+**These seven are no longer blind** - the 41 are the result after fixing what they showed - so the precision of 41/41 is not
+evidence of generalisation. They are the honest account of what the first scan of real code looked like, and the regressions
+they motivated live in `benchmarks/corpus/js/blind_fixes.js` and `tests/engine/test_javascript.py`.
+
 ## Threats to validity
 
 * **Same author, same worldview.** The corpus, the held-out set and the engine were written by the same person (with an
@@ -233,4 +273,4 @@ tree on Windows/CPython 3.14) is the reason `pyproject.toml` pins `tree-sitter>=
 2. Compare with Semgrep/CodeQL on the same corpora in CI.
 3. Mutation testing of the guard and sanitizer logic (done by hand for the JavaScript guards and closure forwarding: 14 deliberate
    breakages, all caught after two missing tests were added).
-4. A blind JavaScript set: real applications scanned *before* the engine is changed for them, reviewed by a second person.
+4. Repeat the blind evaluation with another seven projects, now that these are spent, and have a second person review the findings.

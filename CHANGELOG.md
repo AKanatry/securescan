@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- JavaScript, first blind evaluation of seven unfamiliar projects (see `docs/evaluation.md` §7): first-scan precision on data-flow
+  findings was 0.40 and Juice Shop produced none. Fixes: route registrations that call a handler factory or wrap handlers
+  (`app.post(path, login())`, `asyncHandler(search())`) are followed; `req.session`/`req.user`/`req.app` (and Fastify/Koa
+  equivalents) are server state, not input; a redirect with a fixed leading path (`"/products/" + id`) stays on the site;
+  `Object.values/keys(TABLE)` of a constant table and `!x.includes("/")` / `indexOf("..") === -1` act as guards; functions
+  shaped like handlers that no registration reached are entry points at one confidence level lower. Python benchmarks and the
+  standard-library scan are unchanged
 - **JavaScript and TypeScript.** `.js .jsx .mjs .cjs .ts .tsx` are analysed with the same engine: a tree-sitter front end
   (`securescan/frontends/`) lowers them into the AST the analysis already understands, so CFGs, guards, summaries and reports are
   shared. Route handlers are found by registration (Express, Fastify, Koa; NestJS decorators), including controllers exported

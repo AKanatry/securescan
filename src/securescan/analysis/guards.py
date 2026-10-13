@@ -47,6 +47,7 @@ _PATH_NORMALIZERS = frozenset({"os.path.realpath", "os.path.abspath", "os.path.n
 _SAFE_NUMERIC_TYPES = frozenset({"int", "float", "bool"})
 _STARTS_WITH = frozenset({"startswith", "startsWith"})
 _URL_PARTS = frozenset({"hostname", "host", "origin", "protocol", "port"})
+_TRAVERSAL_PARTS = frozenset({"..", "/", "\\", "../"})
 # a charset that also admits "." (a hostname-like value) still carries no quote, space, separator or markup
 # character, but "a/../b"-style traversal needs only dots and slashes, and a hostname is a valid SSRF/redirect target
 _DOTTED = frozenset({"sql-injection", "command-injection", "code-injection", "xss", "ssti"})
@@ -109,6 +110,14 @@ class GuardContext:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in \
                 {"frozenset", "set", "tuple", "list", "Set"} and len(node.args) == 1:
             return self.const_collection(node.args[0], _depth + 1)
+        if isinstance(node, ast.Call) and len(node.args) == 1 and self.module.language == "javascript" \
+                and self.qualify(node.func) in {"Object.values", "Object.keys"}:
+            arg = node.args[0]  # Object.values(TABLE): the constants of a literal table
+            table = self.value_of(arg.id) if isinstance(arg, ast.Name) else arg
+            if isinstance(table, ast.Dict):
+                parts = table.values if self.qualify(node.func) == "Object.values" else [k for k in table.keys if k is not None]
+                return bool(parts) and all(isinstance(e, ast.Constant) for e in parts)
+            return False
         if isinstance(node, ast.Name):
             value = self.value_of(node.id)
             return value is not None and self.const_collection(value, _depth + 1)
@@ -275,6 +284,13 @@ def _js_compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) ->
             if key and not holds and index == 1:
                 return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
             return []
+    if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "indexOf"             and len(left.args) == 1 and isinstance(left.args[0], ast.Constant) and left.args[0].value in _TRAVERSAL_PARTS:
+        n = _int_const(right)  # `s.indexOf("..") === -1` / `< 0`: the value does not contain it
+        absent = (isinstance(op, ast.Eq) and n == -1) or (isinstance(op, ast.Lt) and n == 0) or (isinstance(op, ast.LtE) and n == -1)
+        present = (isinstance(op, ast.NotEq) and n == -1) or (isinstance(op, ast.GtE) and n == 0) or (isinstance(op, ast.Gt) and n == -1)
+        if absent or present:
+            key = target_key(left.func.value, ctx)
+            return [Effect(key, _PATH, None)] if key and (absent == polarity) else []
     # membership through indexOf
     if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "indexOf" \
             and len(left.args) >= 1 and ctx.const_collection(left.func.value):
@@ -329,6 +345,11 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
             if classes is not None:
                 key = target_key(test.args[0], ctx)
                 return [Effect(key, classes, None)] if key else []
+        if func.attr in {"includes", "indexOf"} and len(test.args) == 1 and not polarity and ctx.module.language == "javascript":
+            needle = test.args[0]  # `!file.includes("..")`: the value cannot climb out of a directory
+            if isinstance(needle, ast.Constant) and needle.value in _TRAVERSAL_PARTS and func.attr == "includes":
+                key = target_key(func.value, ctx)
+                return [Effect(key, _PATH, None)] if key else []
         if func.attr in {"includes", "has"} and test.args and polarity and ctx.module.language == "javascript"                 and ctx.const_collection(func.value):  # ["a", "b"].includes(x) / ALLOWED.has(x)
             key = target_key(test.args[0], ctx)
             return [Effect(key, _ALL, None)] if key else []

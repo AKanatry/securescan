@@ -84,6 +84,29 @@ def _function_args(call: ast.Call, only_after_path: bool) -> list[ast.expr]:
     return args
 
 
+def _handler_targets(project: Project, fn: FuncInfo, args: list[ast.expr], depth: int = 0) -> list[tuple[ast.expr, FuncInfo | None]]:
+    """The functions a route registration may run, with the expression that named each.
+
+    Beyond a plain reference this follows ``login()`` (a factory: the function it returns) and wrappers such as
+    ``asyncHandler(searchProducts())`` or ``wrap(controller.list)``, whose arguments are the real handlers.
+    """
+    from securescan.analysis.project import _returned_closure
+
+    out: list[tuple[ast.expr, FuncInfo | None]] = []
+    for arg in args:
+        resolved = project.resolve_call(arg, fn)
+        callee = resolved.callee if resolved is not None else None
+        if callee is None and isinstance(arg, ast.Call):
+            made = project.resolve_call(arg.func, fn)
+            if made is not None and made.callee is not None:
+                callee = _returned_closure(made.callee)
+            if depth < 3:
+                out.extend(_handler_targets(project, fn, [a for a in arg.args if isinstance(a, ast.Call | ast.Name | ast.Attribute)],
+                                            depth + 1))
+        out.append((arg, callee))
+    return out
+
+
 def mark_js_handlers(project: Project) -> None:
     for module in project.modules.values():
         if module.language != "javascript":
@@ -95,6 +118,11 @@ def mark_js_handlers(project: Project) -> None:
                 if type(node) is ast.Call and isinstance(node.func, ast.Attribute) \
                         and (node.func.attr in HTTP_METHODS or node.func.attr == "use"):
                     _registration(project, module, fn, node, _receiver_kind(project, fn, node.func.value, kind))
+    for module in project.modules.values():  # after every registration was seen: only the leftovers are guesses
+        if module.language == "javascript":
+            kind = framework_kind(module)
+            for fn in module.all_funcs:
+                _mark_inferred(fn, kind)
 
 
 def _registration(project: Project, module: ModuleInfo, fn: FuncInfo, call: ast.Call, kind: str) -> None:
@@ -122,9 +150,7 @@ def _registration(project: Project, module: ModuleInfo, fn: FuncInfo, call: ast.
         candidates = _function_args(call, only_after_path=True)
     methods = ["ANY"] if func.attr in {"all", "use"} else [func.attr.upper()]
     auth = ""
-    for arg in candidates:
-        resolved = project.resolve_call(arg, fn)
-        callee = resolved.callee if resolved is not None else None
+    for arg, callee in _handler_targets(project, fn, candidates):
         if callee is None:
             hint = _name_of(arg).lower()
             if hint and not auth and any(h in hint for h in _AUTH_HINTS):
@@ -141,6 +167,26 @@ def _registration(project: Project, module: ModuleInfo, fn: FuncInfo, call: ast.
         callee.handler = HandlerInfo(
             kind=kind, path_params={m: None for m in _PATH_PARAM.findall(path or "")}, route=path or None,
             methods=methods, auth=auth, request_params=(index,))
+
+
+_REQ_NAMES = frozenset({"req", "request"})
+_RES_NAMES = frozenset({"res", "response", "reply"})
+_RES_CALLS = frozenset({"send", "json", "render", "redirect", "status", "end", "sendFile", "sendStatus", "write", "download",
+                        "type", "set", "setHeader", "header", "cookie", "jsonp", "code"})
+
+
+def _mark_inferred(fn: FuncInfo, kind: str) -> None:
+    """A function shaped like a route handler that no registration reached (dynamic route loading, helper modules)."""
+    if fn.handler is not None or fn.node is None or fn.is_module_body:
+        return
+    params = [p for p in fn.params if p.name != fn.self_name and p.kind == "pos"]
+    if len(params) < 2 or params[0].name not in _REQ_NAMES or params[1].name not in _RES_NAMES:
+        return
+    res = params[1].name
+    if not any(type(n) is ast.Call and isinstance(n.func, ast.Attribute) and n.func.attr in _RES_CALLS
+               and isinstance(n.func.value, ast.Name) and n.func.value.id == res for n in fn.nodes):
+        return
+    fn.handler = HandlerInfo(kind=kind, request_params=(params[0].index,), inferred=True)
 
 
 def _mark_nest(project: Project, fn: FuncInfo) -> None:
