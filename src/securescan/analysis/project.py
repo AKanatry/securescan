@@ -17,6 +17,7 @@ from securescan.analysis.scope import (
 from securescan.rules.spec import TaintSpec
 
 UNKNOWN = "?"
+_MAX_ALIAS_HOPS = 3
 STATEMENT_TYPE = "sqlalchemy.Statement"  # result of select()/insert()/... and of builder calls chained on it
 _BINDING_NODES = frozenset({ast.Assign, ast.AnnAssign, ast.With, ast.AsyncWith})
 _DJANGO_REQUEST = "django.http.HttpRequest"
@@ -30,9 +31,40 @@ class Resolved:
     ctor: bool = False
 
 
+@dataclass(slots=True)
+class _Alias:
+    target: ast.expr  # the aliased callee expression (a Name / Attribute chain)
+    pre_args: tuple[ast.expr, ...] = ()  # positional arguments bound by functools.partial
+    pre_kw: tuple[ast.keyword, ...] = ()
+
+
+def _owner_scope(name: str, fn: FuncInfo) -> FuncInfo | None:
+    """The innermost enclosing function in which ``name`` is a local variable."""
+    scope: FuncInfo | None = fn
+    while scope is not None:
+        if name in scope.local_names:
+            return scope
+        scope = scope.parent
+    return None
+
+
+def _returned_closure(callee: FuncInfo) -> FuncInfo | None:
+    """The nested function that ``callee`` returns on every path, if it does so unambiguously."""
+    found: FuncInfo | None = None
+    for n in callee.nodes:
+        if type(n) is ast.Return and n.value is not None:
+            child = callee.children.get(n.value.id) if isinstance(n.value, ast.Name) else None
+            if child is None or (found is not None and child is not found):
+                return None
+            found = child
+    return found
+
+
 class Project:
     def __init__(self, spec: TaintSpec) -> None:
         self.spec = spec
+        self._expanded: dict[int, tuple[ast.Call, ast.Call]] = {}
+        self._resolving: set[tuple[str, str]] = set()
         self.modules: dict[str, ModuleInfo] = {}
         self._suffix: dict[str, list[ModuleInfo]] = {}
         self._qualifiers: dict[str, Qualifier] = {}
@@ -204,8 +236,89 @@ class Project:
                                     table[t.attr] = ty
         return table.get(attr)
 
+    # -- callable aliases ---------------------------------------------------------------------
+    def _alias_of(self, name: str, fn: FuncInfo) -> _Alias | None:
+        """``name`` is bound exactly once, to a function reference or a ``functools.partial`` of one."""
+        owner = _owner_scope(name, fn)
+        if owner is not None:
+            value = self.qualifier(owner).single_binding(name)
+        else:
+            m = fn.module
+            if name not in m.global_names or name in m.imports or name in m.functions or name in m.classes:
+                return None
+            value, owner = m.const_values.get(name), m.module_func
+        if value is None or owner is None:
+            return None
+        pre_args: tuple[ast.expr, ...] = ()
+        pre_kw: tuple[ast.keyword, ...] = ()
+        target = value
+        if isinstance(value, ast.Call):
+            if self.qualifier(owner).qualify(value.func) != "functools.partial" or not value.args:
+                return None
+            if owner is not fn or any(isinstance(a, ast.Starred) for a in value.args) \
+                    or any(k.arg is None for k in value.keywords):
+                return None
+            target, pre_args, pre_kw = value.args[0], tuple(value.args[1:]), tuple(value.keywords)
+        chain = _chain(target)
+        if not chain or chain[0] == name:
+            return None
+        root = chain[0]
+        if owner is fn:
+            if self.qualifier(owner).store_count(root) > 1:
+                return None  # the receiver is rebound: the alias may not mean the same thing at the call
+        elif root in owner.local_names or root in fn.local_names:
+            return None
+        return _Alias(target, pre_args, pre_kw)
+
+    def follow_aliases(self, func: ast.expr, fn: FuncInfo) -> tuple[ast.expr, tuple[ast.expr, ...], tuple[ast.keyword, ...]]:
+        """Callee expression after ``f = os.system`` / ``f = partial(g, a)`` indirections (a few hops at most)."""
+        pre_args: tuple[ast.expr, ...] = ()
+        pre_kw: tuple[ast.keyword, ...] = ()
+        for _ in range(_MAX_ALIAS_HOPS):
+            if not isinstance(func, ast.Name):
+                break
+            alias = self._alias_of(func.id, fn)
+            if alias is None:
+                break
+            func, pre_args, pre_kw = alias.target, alias.pre_args + pre_args, alias.pre_kw + pre_kw
+        return func, pre_args, pre_kw
+
+    def expand_call(self, node: ast.Call, fn: FuncInfo) -> ast.Call:
+        """The call with callable aliases substituted, so sources, sinks and summaries see the real callee."""
+        if not isinstance(node.func, ast.Name):
+            return node
+        cached = self._expanded.get(id(node))
+        if cached is not None:
+            return cached[1]
+        func, pre_args, pre_kw = self.follow_aliases(node.func, fn)
+        out = node
+        if func is not node.func:
+            out = ast.Call(func=func, args=[*pre_args, *node.args], keywords=[*pre_kw, *node.keywords])
+            ast.copy_location(out, node)
+        self._expanded[id(node)] = (node, out)  # keeps `node` alive so its id cannot be reused
+        return out
+
+    def _resolve_local_callable(self, name: str, fn: FuncInfo) -> Resolved | None:
+        """``runner = make_runner(...)`` where ``make_runner`` returns one of its nested functions."""
+        owner = _owner_scope(name, fn)
+        if owner is None or (owner.key, name) in self._resolving:
+            return None
+        value = self.qualifier(owner).single_binding(name)
+        if not isinstance(value, ast.Call):
+            return None
+        self._resolving.add((owner.key, name))
+        try:
+            factory = self.resolve_call(value.func, owner)
+        finally:
+            self._resolving.discard((owner.key, name))
+        if factory is None or factory.ctor:
+            return None
+        closure = _returned_closure(factory.callee)
+        return Resolved(closure, False) if closure is not None else None
+
     # -- call resolution --------------------------------------------------------------------
     def resolve_call(self, func: ast.expr, fn: FuncInfo) -> Resolved | None:
+        func, _, _ = self.follow_aliases(func, fn)
         q = self.qualifier(fn)
         m = fn.module
         if isinstance(func, ast.Name):
@@ -217,7 +330,7 @@ class Project:
                     return Resolved(child, False)
                 scope = scope.parent
             if name in fn.local_names and name not in m.imports:
-                return None
+                return self._resolve_local_callable(name, fn)
             target: FuncInfo | ClassInfo | None = m.functions.get(name) or m.classes.get(name)
             if target is None and name in m.imports:
                 target = self.lookup_qualified(m.imports[name])
@@ -273,6 +386,7 @@ class Qualifier:
         self.spec = project.spec
         self.var_types: dict[str, str] = {}
         self._conflicts: set[str] = set()
+        self._bindings: tuple[dict[str, int], dict[str, ast.expr]] | None = None
         self._init_params()
         if scan:
             self._scan_assignments()
@@ -348,6 +462,32 @@ class Qualifier:
 
     def _param_names(self) -> set[str]:
         return {p.name for p in self.fn.params}
+
+    def _binding_table(self) -> tuple[dict[str, int], dict[str, ast.expr]]:
+        if self._bindings is None:
+            stores: dict[str, int] = {p.name: 1 for p in self.fn.params}
+            values: dict[str, ast.expr] = {}
+            for n in self.fn.nodes:
+                t = type(n)
+                if t is ast.Name:
+                    if not isinstance(n.ctx, ast.Load):
+                        stores[n.id] = stores.get(n.id, 0) + 1
+                elif t is ast.Assign:
+                    if len(n.targets) == 1 and type(n.targets[0]) is ast.Name:
+                        values[n.targets[0].id] = n.value
+                elif t is ast.FunctionDef or t is ast.AsyncFunctionDef or t is ast.ClassDef:
+                    stores[n.name] = stores.get(n.name, 0) + 1
+            self._bindings = (stores, values)
+        return self._bindings
+
+    def store_count(self, name: str) -> int:
+        """How many times ``name`` is bound in this scope (parameters and definitions included)."""
+        return self._binding_table()[0].get(name, 0)
+
+    def single_binding(self, name: str) -> ast.expr | None:
+        """The value ``name`` is assigned, when this scope binds it exactly once with a plain assignment."""
+        stores, values = self._binding_table()
+        return values.get(name) if stores.get(name) == 1 else None
 
     # -- public API ---------------------------------------------------------------------------
     def type_of(self, node: ast.expr) -> str | None:

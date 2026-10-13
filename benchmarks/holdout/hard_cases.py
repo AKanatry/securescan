@@ -53,8 +53,8 @@ def closure_runner():
 
 @app.route("/partial")
 def partial_runner():
-    f = functools.partial(os.system, "ping -c1 ")
-    f(request.args["h"])  # VULN: SS002
+    sh = functools.partial(subprocess.run, shell=True)
+    sh("ping -c1 " + request.args["h"])  # VULN: SS002
     return "ok"
 
 
@@ -172,6 +172,6 @@ def with_stmt():
 
 @app.route("/lambda")
 def lam():
-    run = lambda c: os.system(c)
-    run(request.args["c"])  # VULN: SS002
+    run = lambda c: os.system(c)  # VULN: SS002
+    run(request.args["c"])
     return "ok"

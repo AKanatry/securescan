@@ -160,7 +160,7 @@ or `os.environ` are not reported (use `--audit` to include them).
 | Pattern | Behaviour |
 |---|---|
 | Dynamic dispatch: registries (`HANDLERS[name](x)`), `getattr(obj, name)(x)` | not resolved (flows into the callee are only reported in `--audit`) |
-| Functions returned from functions, `functools.partial`, lambdas stored in variables | calls through such values are not resolved |
+| Callable values: `f = helper`, `f = functools.partial(g, a)`, `f = make_runner()` (a function returning one nested function), `f = lambda ...: ...` | resolved when `f` is bound exactly once in its scope. Not resolved: values chosen at run time (`a if c else b`, containers, parameters), lambdas that are not assigned to a name (`map(lambda ...)`), `partial` with `*args`/`**kwargs` |
 | Second-order flows (data stored in a database, then used) | not modelled; database results are `@opaque` |
 | Parameter-only flows with no known caller (`def load(self, table): ...execute(...)`) | reported only in `--audit` (low confidence) |
 | Templates | `|safe` / `autoescape` in template files are not analysed; `mark_safe`/`Markup` calls are |

@@ -443,6 +443,26 @@ def _child_stmt_lists(stmt: Any):
             yield case.body
 
 
+def _is_named_lambda(stmt: ast.Assign) -> bool:
+    return len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name) and isinstance(stmt.value, ast.Lambda)
+
+
+def _lambda_as_function(stmt: ast.Assign) -> ast.FunctionDef:
+    """``name = lambda a: expr`` analysed as ``def name(a): return expr`` (same scope, same parameters).
+
+    The synthetic node is parsed rather than constructed so it stays valid across Python versions' AST fields.
+    """
+    lam = cast("ast.Lambda", stmt.value)
+    fn = cast("ast.FunctionDef", ast.parse("def _():\n    return None").body[0])
+    fn.name = cast("ast.Name", stmt.targets[0]).id
+    fn.args = lam.args
+    ret = ast.Return(value=lam.body)
+    ast.copy_location(ret, lam.body)
+    fn.body = [ret]
+    ast.copy_location(fn, stmt)
+    return fn
+
+
 class _Collector:
     """Registers every function / class / method of a module (statement-level traversal only)."""
 
@@ -460,6 +480,8 @@ class _Collector:
                 self.visit_class(cast("ast.ClassDef", stmt), func, cls)
             elif t is ast.FunctionDef or t is ast.AsyncFunctionDef:
                 self.visit_func(cast("ast.FunctionDef", stmt), func, cls)
+            elif t is ast.Assign and cls is None and _is_named_lambda(cast("ast.Assign", stmt)):
+                self.visit_func(_lambda_as_function(cast("ast.Assign", stmt)), func, cls)
             else:
                 for sub in _child_stmt_lists(stmt):
                     self.walk(sub, func, cls)

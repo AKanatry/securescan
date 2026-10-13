@@ -567,6 +567,7 @@ class FunctionAnalyzer:
 
     # ------------------------------------------------------------------ calls
     def ev_call(self, node: ast.Call, st: State) -> TaintSet:
+        node = self.project.expand_call(node, self.fn)  # `f = os.system; f(x)` / `partial(g, a)(x)` see the real callee
         func = node.func
         q = self.q.qualify(func)
         recv = EMPTY

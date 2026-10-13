@@ -96,7 +96,7 @@ algorithms, precision features, and known limitations.
 On the labeled corpus in [`benchmarks/corpus`](benchmarks/corpus) SecureScan scores precision / recall of
 **1.00 / 1.00**, but I developed the engine against that corpus, so it is a regression suite, not evidence. On a
 **held-out set** written afterwards, the *first untuned run* scored precision **0.91** / recall **0.76** (Bandit:
-0.58 / 0.48), and **0.98 / 0.87** after fixing what it revealed. It scans 9.8k lines of code per second and finds its own
+0.58 / 0.48), and **0.98 / 0.93** after fixing what it revealed. It scans 9.8k lines of code per second and finds its own
 code clean. Full methodology, real-application review and limitations: [docs/evaluation.md](docs/evaluation.md).
 
 ## Project layout

@@ -44,20 +44,28 @@ pipeline/CLI, an auth service, a file API) plus a file of deliberately hard cons
 | Run | TP | FP | FN | Precision | Recall | F1 |
 |---|--:|--:|--:|--:|--:|--:|
 | SecureScan - **first run, untuned** | 41 | 4 | 13 | 0.91 | 0.76 | 0.83 |
-| SecureScan - after fixing what the run revealed¹ | 47 | 1 | 7 | **0.98** | **0.87** | **0.92** |
-| SecureScan - `--audit` | 51 | 14 | 3 | 0.79 | 0.94 | 0.86 |
-| Bandit (by CWE) | 26 | 19 | 28 | 0.58 | 0.48 | 0.53 |
+| SecureScan - after fixing what the run revealed¹ | 47 | 1 | 7 | 0.98 | 0.87 | 0.92 |
+| SecureScan - after resolving calls through callable values² | 50 | 1 | 4 | **0.98** | **0.93** | **0.95** |
+| SecureScan - `--audit` (same version) | 53 | 14 | 1 | 0.79 | 0.98 | 0.88 |
+| Bandit (by CWE) | 27 | 19 | 27 | 0.59 | 0.50 | 0.54 |
 
 ¹ The second row is *partially tuned* (I fixed the engine gaps the first run exposed: no-return calls such as `abort()`,
 open-redirect and `re.sub` idioms, closures and global state, hard-coded key literals, a decorator location bug), so it
 is optimistic by construction. The untuned first row is the honest estimate of accuracy on unseen code:
 **precision ≈ 0.9, recall ≈ 0.75**.
 
+² Fixes a gap that the held-out set listed as expected misses (`runner = make_runner(...)`, `functools.partial(...)`, named
+`lambda`). Two labels were corrected in the same change, and I want that to be visible: the `lambda` case was labeled at the
+call site although the engine (like for every helper function) reports at the sink, and the `partial` case
+(`partial(os.system, "ping ")(host)`) was not a vulnerability at all - `os.system` takes one argument, so it raises
+`TypeError`. It was replaced by `partial(subprocess.run, shell=True)("ping " + host)`. Bandit's row moved by one case for
+the same reason. The engine change is therefore worth **+3 true positives**, from the closure, `partial` and `lambda` cases.
+
 What is still missed in default mode (all documented in [analysis.md](analysis.md#8-known-limitations-by-design)):
 
 | Missed | Why |
 |---|---|
-| `HANDLERS[name](x)`, `functools.partial(os.system, …)(x)`, `lambda c: os.system(c)`, functions returned from functions | dynamic dispatch is not resolved |
+| `HANDLERS[name](x)` (a registry filled by a decorator or at run time) | dynamic dispatch is not resolved |
 | second-order flow through the database | by design (results of queries are not tainted) |
 | `def load(self, table): cur.executemany(f"…{table}…")` with no visible caller | needs a source; caught in `--audit` |
 | the one false positive: `if base not in candidate.parents and candidate != base: abort()` | an equality-against-variable guard is not modelled |

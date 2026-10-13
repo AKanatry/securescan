@@ -11,12 +11,12 @@
         "f1": 1.0
       },
       "SS002": {
-        "tp": 12,
+        "tp": 14,
         "fp": 0,
-        "fn": 3,
+        "fn": 1,
         "precision": 1.0,
-        "recall": 0.8,
-        "f1": 0.889
+        "recall": 0.933,
+        "f1": 0.966
       },
       "SS004": {
         "tp": 7,
@@ -204,12 +204,12 @@
       }
     },
     "overall": {
-      "tp": 51,
+      "tp": 53,
       "fp": 14,
-      "fn": 3,
-      "precision": 0.785,
-      "recall": 0.944,
-      "f1": 0.857
+      "fn": 1,
+      "precision": 0.791,
+      "recall": 0.981,
+      "f1": 0.876
     },
     "false_positives": [
       [
@@ -286,22 +286,12 @@
     "false_negatives": [
       [
         "hard_cases.py",
-        57,
-        "SS002"
-      ],
-      [
-        "hard_cases.py",
         130,
-        "SS002"
-      ],
-      [
-        "hard_cases.py",
-        176,
         "SS002"
       ]
     ],
     "meta": {
-      "seconds": 0.207,
+      "seconds": 0.211,
       "loc": 755,
       "diagnostics": []
     }

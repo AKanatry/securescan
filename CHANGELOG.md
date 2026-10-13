@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Engine: calls through variables that hold functions are resolved - aliases (`run = os.system; run(x)`, also at module level and
+  across modules), `functools.partial` (bound positional and keyword arguments), functions returned from factories
+  (`runner = make_runner(p); runner(x)`) and named lambdas (`f = lambda c: os.system(c)`, analysed as a function). A name
+  is followed only when it is bound exactly once in its scope. Held-out recall 0.87 -> 0.93 at unchanged precision (corpus
+  still 1.00/1.00); two held-out labels were corrected and the change is documented in `docs/evaluation.md`
 - GitHub Action (`action.yml`) and `securescan ci`: inline pull-request annotations (capped per level, escaped per
   GitHub's workflow-command rules), a Markdown job summary with links to the lines, step outputs, optional SARIF upload
   and **diff-aware gating** - only findings whose location or data-flow trace touches a changed line count, so legacy

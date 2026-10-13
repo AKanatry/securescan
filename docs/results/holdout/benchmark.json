@@ -11,12 +11,12 @@
         "f1": 0.667
       },
       "SS002": {
-        "tp": 10,
+        "tp": 13,
         "fp": 0,
-        "fn": 5,
+        "fn": 2,
         "precision": 1.0,
-        "recall": 0.667,
-        "f1": 0.8
+        "recall": 0.867,
+        "f1": 0.929
       },
       "SS004": {
         "tp": 7,
@@ -188,12 +188,12 @@
       }
     },
     "overall": {
-      "tp": 47,
+      "tp": 50,
       "fp": 1,
-      "fn": 7,
-      "precision": 0.979,
-      "recall": 0.87,
-      "f1": 0.922
+      "fn": 4,
+      "precision": 0.98,
+      "recall": 0.926,
+      "f1": 0.952
     },
     "false_positives": [
       [
@@ -220,27 +220,12 @@
       ],
       [
         "hard_cases.py",
-        43,
-        "SS002"
-      ],
-      [
-        "hard_cases.py",
-        57,
-        "SS002"
-      ],
-      [
-        "hard_cases.py",
         130,
-        "SS002"
-      ],
-      [
-        "hard_cases.py",
-        176,
         "SS002"
       ]
     ],
     "meta": {
-      "seconds": 0.22,
+      "seconds": 0.224,
       "loc": 755,
       "diagnostics": []
     }
@@ -256,12 +241,12 @@
         "f1": 0.889
       },
       "SS002": {
-        "tp": 13,
+        "tp": 14,
         "fp": 12,
-        "fn": 2,
-        "precision": 0.52,
-        "recall": 0.867,
-        "f1": 0.65
+        "fn": 1,
+        "precision": 0.538,
+        "recall": 0.933,
+        "f1": 0.683
       },
       "SS003": {
         "tp": 0,
@@ -441,12 +426,12 @@
       }
     },
     "overall": {
-      "tp": 26,
+      "tp": 27,
       "fp": 19,
-      "fn": 28,
-      "precision": 0.578,
-      "recall": 0.481,
-      "f1": 0.525
+      "fn": 27,
+      "precision": 0.587,
+      "recall": 0.5,
+      "f1": 0.54
     },
     "false_positives": [
       [
@@ -491,6 +476,11 @@
       ],
       [
         "hard_cases.py",
+        56,
+        "SS002"
+      ],
+      [
+        "hard_cases.py",
         88,
         "SS002"
       ],
@@ -518,11 +508,6 @@
         "hard_cases.py",
         167,
         "SS028"
-      ],
-      [
-        "hard_cases.py",
-        175,
-        "SS002"
       ],
       [
         "webhook_service.py",
@@ -662,11 +647,6 @@
         "SS002"
       ],
       [
-        "hard_cases.py",
-        176,
-        "SS002"
-      ],
-      [
         "webhook_service.py",
         50,
         "SS005"
@@ -688,7 +668,7 @@
       ]
     ],
     "meta": {
-      "seconds": 0.897
+      "seconds": 0.963
     }
   }
 }

@@ -46,7 +46,8 @@ taught something, and what is next. Dates are 2026.
 
 **Engine**
 - [ ] Language-neutral IR; JavaScript/TypeScript front end
-- [ ] Resolve calls through variables holding functions (closures returned from functions, `partial`, lambdas)
+- [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
+- [ ] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
 - [ ] Equality/containment guards against non-constant trusted values
 - [ ] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
 - [ ] Incremental analysis (re-analyse only changed files + dependants)
@@ -54,7 +55,8 @@ taught something, and what is next. Dates are 2026.
 
 **Platform**
 - [ ] External scan workers (queue) and Redis rate limiting for multi-replica deployments
-- [ ] Git integration (clone/webhook), PR annotations and check runs
+- [x] PR annotations (GitHub Action: `securescan ci`, diff-aware gating)
+- [ ] Git integration (clone/webhook) and check runs
 - [ ] SSO (OIDC), per-project members and roles, per-tenant quotas
 - [ ] Trend alerts and notifications (Slack/e-mail)
 
