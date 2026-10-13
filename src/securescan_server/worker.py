@@ -81,7 +81,8 @@ class ScanExecutor:
                 scan.status, scan.started_at = "running", utcnow()
                 root = self.settings.sources_dir / scan_id
                 config = sanitize_config({**(scan.project.settings or {}), **(scan.config or {})})
-                remote = (scan.project.repo_url, scan.branch or scan.project.repo_branch)                     if scan.source_type == "git" else None
+                remote = ((scan.project.repo_url, scan.branch or scan.project.repo_branch)
+                          if scan.source_type == "git" else None)
             if remote is not None:
                 self._fetch_repository(scan_id, root, *remote)
             payload = self._execute(scan_id, root, config)

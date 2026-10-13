@@ -472,3 +472,49 @@ def test_clean_code_has_no_findings_through_git(client, user_token, tmp_path, se
     client.put(f"/api/projects/{pid}/repository", headers=h, json={"url": str(path)})
     scan = wait_for_scan(client, client.post(f"/api/projects/{pid}/scans/repository", headers=h, json={}).json()["id"], h)
     assert scan["status"] == "completed" and scan["total_findings"] == 0
+
+
+class TestGitScansAreFirstClass:
+    """A project fed from Git must behave like one fed by uploads: grade, trends, new/fixed deltas, dashboard."""
+
+    def scan_repo(self, client, h, pid):
+        r = client.post(f"/api/projects/{pid}/scans/repository", headers=h, json={})
+        assert r.status_code == 202, r.text
+        return wait_for_scan(client, r.json()["id"], h)
+
+    def test_latest_scan_grade_and_dashboard(self, client, user_token, repo):
+        h = auth(user_token)
+        pid = project_id(client, user_token)
+        client.put(f"/api/projects/{pid}/repository", headers=h, json={"url": str(repo)})
+        scan = self.scan_repo(client, h, pid)
+        project = client.get(f"/api/projects/{pid}", headers=h).json()
+        assert project["latest_scan"]["id"] == scan["id"] and project["grade"] in {"C", "D", "F"}
+        assert project["active_counts"]["critical"] + project["active_counts"]["high"] >= 1
+        dash = client.get("/api/dashboard", headers=h).json()
+        assert dash["projects"] == 1 and any(p["name"] == "demo" for p in dash["projects_health"])
+        listed = client.get("/api/projects", headers=h).json()[0]
+        assert listed["latest_scan"]["id"] == scan["id"]
+
+    def test_second_scan_reports_fixed_and_new(self, client, user_token, repo):
+        h = auth(user_token)
+        pid = project_id(client, user_token)
+        client.put(f"/api/projects/{pid}/repository", headers=h, json={"url": str(repo)})
+        first = self.scan_repo(client, h, pid)
+        assert first["new_count"] == first["total_findings"] > 0 and first["fixed_count"] == 0
+        (repo / "app.py").write_text(CLEAN_APP, encoding="utf-8")  # the vulnerabilities are fixed in Git
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "fix")
+        second = self.scan_repo(client, h, pid)
+        assert second["total_findings"] < first["total_findings"]
+        assert second["fixed_count"] >= 2 and second["new_count"] == 0
+        fixed = client.get(f"/api/projects/{pid}/fixed", headers=h).json()
+        assert {f["rule_id"] for f in fixed} >= {"SS001", "SS002"}
+
+    def test_uploads_and_git_scans_form_one_history(self, client, user_token, repo):
+        from tests.server.conftest import upload
+        h = auth(user_token)
+        pid = project_id(client, user_token)
+        client.put(f"/api/projects/{pid}/repository", headers=h, json={"url": str(repo)})
+        first = wait_for_scan(client, upload(client, pid, h, {"app.py": VULN_APP})["id"], h)
+        second = self.scan_repo(client, h, pid)
+        assert second["new_count"] == 0 and second["total_findings"] >= first["total_findings"] - 1

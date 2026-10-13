@@ -14,7 +14,7 @@ from securescan import Config, Scanner
 from securescan.rules.catalog import RULES_BY_NAME, all_rules, get_rule
 from securescan_server import scoring
 from securescan_server.deps import AppContext, client_key, current_user, get_ctx, get_session
-from securescan_server.models import FindingRecord, FindingState, Project, Scan, User
+from securescan_server.models import FULL_SCAN_TYPES, FindingRecord, FindingState, Project, Scan, User
 from securescan_server.queries import SEV_LABELS, active_counts, recent_scans, weighted_risk, weighted_risks
 from securescan_server.schemas import DashboardOut, ProjectHealth, QueueItem, RuleOut, SnippetIn
 from securescan_server.service import ACTIVE_STATUSES
@@ -87,7 +87,7 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_sess
                               "project": names.get(pid, "")})
 
     scans_stmt = (select(Scan).where(Scan.project_id.in_(pids), Scan.status == "completed",
-                                     Scan.source_type == "upload").order_by(Scan.created_at.desc()).limit(40)
+                                     Scan.source_type.in_(FULL_SCAN_TYPES)).order_by(Scan.created_at.desc()).limit(40)
                   if pids else None)
     recent = list(db.scalars(scans_stmt)) if scans_stmt is not None else []
     trend = [{"scan_id": s.id, "project_id": s.project_id, "project": names.get(s.project_id, ""),

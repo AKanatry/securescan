@@ -10,24 +10,24 @@ from sqlalchemy.orm import Session
 
 from securescan.model import Confidence, Finding, Location, Severity, Trace, TraceStep
 from securescan_server import scoring
-from securescan_server.models import FindingRecord, Scan
+from securescan_server.models import FULL_SCAN_TYPES, FindingRecord, Scan
 from securescan_server.service import ACTIVE_STATUSES
 
 SEV_LABELS = {s.value: s.label for s in Severity}
 
 
 def latest_scans(db: Session, project_ids: list[str]) -> dict[str, Scan]:
-    """Most recent completed full-upload scan for each project (one query, however many projects)."""
+    """Most recent completed full-code-base scan (upload or Git) for each project (one query, however many projects)."""
     return {pid: scans[0] for pid, scans in recent_scans(db, project_ids, 1).items()}
 
 
 def recent_scans(db: Session, project_ids: list[str], per_project: int) -> dict[str, list[Scan]]:
-    """Up to ``per_project`` most recent completed full-upload scans of each project, newest first."""
+    """Up to ``per_project`` most recent completed full-code-base scans of each project, newest first."""
     if not project_ids:
         return {}
     rank = func.row_number().over(partition_by=Scan.project_id, order_by=Scan.created_at.desc()).label("rank")
     ranked = (select(Scan.id.label("id"), rank)
-              .where(Scan.project_id.in_(project_ids), Scan.status == "completed", Scan.source_type == "upload")
+              .where(Scan.project_id.in_(project_ids), Scan.status == "completed", Scan.source_type.in_(FULL_SCAN_TYPES))
               .subquery())
     rows = db.scalars(select(Scan).join(ranked, Scan.id == ranked.c.id).where(ranked.c.rank <= per_project)
                       .order_by(Scan.project_id, Scan.created_at.desc()))

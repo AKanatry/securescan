@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from securescan.model import Confidence, Severity
 from securescan_server import scoring
 from securescan_server.db import utcnow
-from securescan_server.models import FindingRecord, FindingState, Scan, TriageEvent
+from securescan_server.models import FULL_SCAN_TYPES, FindingRecord, FindingState, Scan, TriageEvent
 
 ACTIVE_STATUSES = ("open", "confirmed")
 TRIAGE_STATUSES = ("open", "confirmed", "false_positive", "accepted_risk", "fixed")
@@ -33,7 +33,7 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
     prev_scan_id = db.scalar(
         select(Scan.id)
         .where(Scan.project_id == project_id, Scan.status == "completed", Scan.id != scan.id,
-               Scan.source_type == "upload")
+               Scan.source_type.in_(FULL_SCAN_TYPES))
         .order_by(Scan.created_at.desc()).limit(1)
     )
     prev_fps: set[str] = set()
@@ -85,9 +85,9 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
             weighted[f["severity_value"]] += scoring.CONFIDENCE_FACTOR[f["confidence_value"]]
     db.add_all(records)
 
-    # findings of the previous scan that vanished are "fixed" (only meaningful between full uploads)
+    # findings of the previous scan that vanished are "fixed" (only meaningful between full code-base scans)
     fixed = 0
-    if scan.source_type == "upload":
+    if scan.source_type in FULL_SCAN_TYPES:
         for fp in prev_fps - seen:
             st = states.get(fp)
             if st is not None and st.status in ACTIVE_STATUSES:
