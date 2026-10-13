@@ -40,6 +40,7 @@ sources:
       - sessionStorage.getItem
 
 types:
+  ldapjs.createClient: ldapjs.Client
   sqlite3.verbose: sqlite3
   sqlite3.Database: sqlite3.Database
   mysql.createConnection: mysql.Connection
@@ -92,6 +93,10 @@ types:
 
 neutral:
   # filled in by the server (sessions, authentication, the framework), not by the request
+  - hapi.Request.auth
+  - hapi.Request.auth.*
+  - hapi.Request.server
+  - hapi.Request.server.*
   - express.Request.session
   - express.Request.session.*
   - express.Request.user
@@ -128,6 +133,8 @@ neutral:
   - Object.hasOwn
 
 propagators:
+  - URL
+  - URL.parse
   - String
   - Object.keys
   - Object.values
@@ -172,6 +179,9 @@ propagators:
 propagator_methods:
   - get
   - getAll
+  - json
+  - text
+  - formData
   - header
   - param
   - toLowerCase
@@ -234,6 +244,17 @@ mutators:
   - assign
 
 sanitizers:
+  - classes: [ldap-injection]
+    names:
+      - ldap_escape.filter
+      - ldap_escape.dn
+      - ldapEscape.filter
+      - ldapEscape.dn
+      - ldapjs.escape
+  - classes: [xpath-injection]
+    names:
+      - xpath_escape
+      - xpath_string
   # conversions to numbers / booleans cannot carry an injection payload
   - classes: ["*"]
     names:
@@ -521,6 +542,10 @@ sinks:
       - express.Response.redirect
       - fastify.FastifyReply.redirect
       - koa.Context.redirect
+      - hapi.ResponseToolkit.redirect
+      - NextResponse.redirect
+      - next.server.NextResponse.redirect
+      - Response.redirect
     args: [0, 1]
   - vuln: open-redirect
     names:
@@ -541,6 +566,49 @@ sinks:
       - child_process.execFileSync
     args: [1]
     when: shell_wrapper
+  # ---- XPath, LDAP, prototype pollution
+  - vuln: xpath-injection
+    names:
+      - xpath.select
+      - xpath.select1
+      - xpath.evaluate
+      - xpath.parse
+      - xpath.selectNodes
+    args: [0]
+  - vuln: ldap-injection
+    names:
+      - ldapjs.Client.search
+      - ldapjs.Client.compare
+      - ldapjs.parseFilter
+      - activedirectory.findUser
+      - activedirectory.findUsers
+      - activedirectory2.findUser
+    args: [0, 1]
+  - vuln: ldap-injection
+    names:
+      - ldapjs.Client.bind
+      - activedirectory.authenticate
+    args: [0]
+  - vuln: prototype-pollution
+    names:
+      - __proto_write
+    args: [0, 1]
+    when: all_real  # obj[a][b] = v is only a pollution if the attacker controls both keys
+  - vuln: prototype-pollution
+    names:
+      - lodash.set
+      - lodash.setWith
+      - lodash.update
+      - lodash.updateWith
+      - lodash_set
+      - dot_prop.set
+      - set_value
+      - object_path.set
+    args: [1]
+  - vuln: prototype-pollution
+    names:
+      - lodash.zipObjectDeep
+    args: [0]
   # ---- a MongoDB ``{$where: "..."}`` string runs as JavaScript inside the database (emitted by the lowering)
   - vuln: code-injection
     names:

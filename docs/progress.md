@@ -55,7 +55,8 @@ taught something, and what is next. Dates are 2026.
 **Engine**
 - [x] JavaScript/TypeScript front end (tree-sitter, lowered to the engine's AST; Express/Fastify/Koa/NestJS; held-out first run P 0.86 / R 0.62)
 - [x] First blind evaluation on seven unfamiliar Node projects: precision 0.40 -> fixed by modelling (docs/evaluation.md §7); a second, fresh blind set is still needed
-- [ ] A designed language-neutral IR (the front end lowers to Python's `ast`); more frameworks (Hapi, Next.js API routes, serverless handlers), XPath/LDAP/prototype-pollution rules, EJS/Handlebars templates, Go/Java front ends
+- [x] Hapi, Next.js (pages API + app router), AWS Lambda entry points; EJS/Handlebars templates; XPath, LDAP and prototype-pollution rules
+- [ ] A designed language-neutral IR (the front end lowers to Python's `ast`); Sails/Meteor/GraphQL resolvers, Pug and Swig templates, NoSQL operator injection, Go/Java front ends
 - [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
 - [x] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
 - [ ] Callback registries (`HANDLERS[name] = fn` filled by decorators, event emitters)

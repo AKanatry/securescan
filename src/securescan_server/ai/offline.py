@@ -33,6 +33,12 @@ _SCENARIOS = {
     "open-redirect": "An attacker sends victims a trusted-looking link that bounces them to a phishing site.",
     "xxe": "An attacker uploads XML with a malicious DOCTYPE to read local files or exhaust memory with entity "
            "expansion.",
+    "xpath-injection": "An attacker submits `' or '1'='1` so the XPath expression selects every record, or injects a "
+                       "second expression to read nodes the query never meant to expose.",
+    "ldap-injection": "An attacker submits `*)(uid=*))(|(uid=*` to turn a login filter into one that always matches, "
+                      "bypassing authentication or enumerating the directory.",
+    "prototype-pollution": "An attacker sends `{\"__proto__\": {\"isAdmin\": true}}`; every object in the process "
+                           "now inherits `isAdmin`, which can bypass checks or reach code execution through gadgets.",
     "redos": "An attacker sends a pattern with nested quantifiers so the regex engine backtracks exponentially, "
              "stalling the worker.",
     "weak-hash": "Collisions or fast brute force make hashes forgeable or reversible; for passwords this exposes "

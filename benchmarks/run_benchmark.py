@@ -27,7 +27,7 @@ from securescan import Config, Scanner  # noqa: E402
 from securescan.rules.catalog import RULES  # noqa: E402
 
 PY_SUFFIXES = {".py", ".html", ".htm", ".jinja", ".jinja2", ".j2"}  # templates: {# VULN: SS006 #}
-JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}  # JavaScript/TypeScript: // VULN: SS006
+JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".ejs", ".hbs", ".handlebars"}  # JavaScript/TypeScript: // VULN: SS006
 LABELED_SUFFIXES = PY_SUFFIXES | JS_SUFFIXES
 LANGUAGES = {"all": LABELED_SUFFIXES, "python": PY_SUFFIXES, "javascript": JS_SUFFIXES}
 ANNOTATION = re.compile(r"(?:#|//)\s*(VULN|AUDIT):\s*((?:SS\d+[\s,]*)+)")

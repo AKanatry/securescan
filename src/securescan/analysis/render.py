@@ -22,6 +22,9 @@ _FUNCTIONS: dict[str, tuple[int, int | None]] = {
     "django.template.loader.render_to_string": (0, 1),
     "django.template.response.TemplateResponse": (1, 2),
     "django.template.response.SimpleTemplateResponse": (0, 1),
+    "express.Response.render": (0, 1),  # res.render("view", { ...context })
+    "fastify.FastifyReply.view": (0, 1),
+    "hapi.ResponseToolkit.view": (0, 1),
 }
 _MAX_DEPTH = 3
 

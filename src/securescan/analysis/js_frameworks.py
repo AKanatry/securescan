@@ -33,9 +33,14 @@ REQUEST_TYPES: dict[str, tuple[str, str | None]] = {
     "express": ("express.Request", "express.Response"),
     "fastify": ("fastify.FastifyRequest", "fastify.FastifyReply"),
     "koa": ("koa.Context", None),
+    "hapi": ("hapi.Request", "hapi.ResponseToolkit"),
+    "nextjs": ("express.Request", "express.Response"),  # NextApiRequest / NextApiResponse have the same surface
 }
 _FRAMEWORK_IMPORTS = (("fastify", "fastify"), ("koa", "koa"), ("koa_router", "koa"), ("express", "express"),
-                      ("restify", "express"), ("polka", "express"), ("connect", "express"))
+                      ("hapi", "hapi"), ("restify", "express"), ("polka", "express"), ("connect", "express"))
+_VERBS_UPPER = frozenset(m.upper() for m in ("get", "post", "put", "delete", "patch", "head", "options"))
+_NEXT_API = re.compile(r"(^|/)pages/api/")
+_NEXT_ROUTE = re.compile(r"(^|/)app/(.+/)?route\.[cm]?[jt]sx?$")
 _AUTH_HINTS = ("auth", "passport", "jwt", "login", "session", "guard", "protect", "verifytoken", "requireuser", "ensure",
                "isloggedin", "checktoken", "bearer")
 _NEST_PARAMS = frozenset({"Query", "Body", "Param", "Headers", "Req", "Request", "Cookies", "Ip", "UploadedFile",
@@ -65,6 +70,61 @@ def _receiver_kind(project: Project, fn: FuncInfo, receiver: ast.expr, default: 
         if origin == needle or origin.startswith(needle + "."):
             return kind
     return default
+
+
+def _first_positional(fn: FuncInfo) -> int | None:
+    params = [p for p in fn.params if p.name != fn.self_name and p.kind == "pos"]
+    return params[0].index if params else None
+
+
+def _mark_file_routes(project: Project, module: ModuleInfo) -> None:
+    """Entry points that are announced by *where a file lives* or what a function is called, not by a registration call."""
+    rel = module.path.replace("\\", "/")
+    funcs = module.functions
+    if _NEXT_API.search(rel):  # pages/api/users.ts: its default export is the endpoint
+        fn = funcs.get(module.default_export or "default") or funcs.get("handler")
+        if fn is not None and fn.handler is None and (index := _first_positional(fn)) is not None:
+            fn.handler = HandlerInfo(kind="nextjs", route="/" + re.sub(r"\.[cm]?[jt]sx?$", "", rel.split("pages/", 1)[-1]),
+                                     request_params=(index,))
+    elif _NEXT_ROUTE.search(rel):  # app/users/route.ts: one exported function per HTTP verb
+        for verb in _VERBS_UPPER:
+            fn = funcs.get(verb)
+            if fn is not None and fn.handler is None and (index := _first_positional(fn)) is not None:
+                fn.handler = HandlerInfo(kind="nextjs-app", methods=[verb], route="/" + rel.split("app/", 1)[-1].rsplit("/", 1)[0],
+                                         request_params=(index,))
+    fn = funcs.get("handler")  # AWS Lambda / serverless: exports.handler = async (event, context) => ...
+    if fn is not None and fn.handler is None and fn.params and fn.params[0].name in {"event", "evt"} \
+            and not fn.is_module_body and fn.cls is None:
+        fn.handler = HandlerInfo(kind="lambda", request_params=(fn.params[0].index,))
+
+
+def _hapi_routes(project: Project, fn: FuncInfo, call: ast.Call) -> None:
+    """``server.route({ method, path, handler })`` and ``server.route([{...}, {...}])``."""
+    configs = call.args[0] if call.args else None
+    items = configs.elts if isinstance(configs, ast.List) else [configs]
+    for config in items:
+        if not isinstance(config, ast.Dict):
+            continue
+        entries = {k.value: v for k, v in zip(config.keys, config.values, strict=True)
+                   if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+        handler = entries.get("handler")
+        options = entries.get("options")
+        if handler is None and isinstance(options, ast.Dict):
+            handler = next((v for k, v in zip(options.keys, options.values, strict=True)
+                            if isinstance(k, ast.Constant) and k.value == "handler"), None)
+        if handler is None:
+            continue
+        path, method = entries.get("path"), entries.get("method")
+        for _arg, callee in _handler_targets(project, fn, [handler]):
+            if callee is None or callee.is_module_body or callee.handler is not None:
+                continue
+            if (index := _first_positional(callee)) is None:
+                continue
+            callee.handler = HandlerInfo(
+                kind="hapi", route=path.value if isinstance(path, ast.Constant) and isinstance(path.value, str) else None,
+                methods=[method.value.upper()] if isinstance(method, ast.Constant) and isinstance(method.value, str) else [],
+                path_params={m: None for m in re.findall(r"\{(\w+)", path.value)} if isinstance(path, ast.Constant)
+                and isinstance(path.value, str) else {}, request_params=(index,))
 
 
 def _name_of(node: ast.expr) -> str:
@@ -112,9 +172,13 @@ def mark_js_handlers(project: Project) -> None:
         if module.language != "javascript":
             continue
         kind = framework_kind(module)
+        _mark_file_routes(project, module)
         for fn in module.all_funcs:
             _mark_nest(project, fn)
             for node in fn.nodes:
+                if type(node) is ast.Call and isinstance(node.func, ast.Attribute) and node.func.attr == "route" \
+                        and node.args and isinstance(node.args[0], ast.Dict | ast.List):
+                    _hapi_routes(project, fn, node)
                 if type(node) is ast.Call and isinstance(node.func, ast.Attribute) \
                         and (node.func.attr in HTTP_METHODS or node.func.attr == "use"):
                     _registration(project, module, fn, node, _receiver_kind(project, fn, node.func.value, kind))

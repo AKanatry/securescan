@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- JavaScript/TypeScript coverage: Hapi (`server.route({...})`), Next.js (pages API routes and app-router route handlers),
+  AWS Lambda handlers; EJS and Handlebars templates (raw output of a request value passed to `res.render`, reported at the
+  template line); new rules **SS012 XPath injection**, **SS013 LDAP injection**, **SS014 prototype pollution**
+  (`obj[a][b] = v` with both keys from the request, `lodash.set` with an attacker path). Python results unchanged
 - JavaScript, first blind evaluation of seven unfamiliar projects (see `docs/evaluation.md` §7): first-scan precision on data-flow
   findings was 0.40 and Juice Shop produced none. Fixes: route registrations that call a handler factory or wrap handlers
   (`app.post(path, login())`, `asyncHandler(search())`) are followed; `req.session`/`req.user`/`req.app` (and Fastify/Koa

@@ -443,3 +443,135 @@ def test_an_allow_list_built_from_a_constant_table():
     head = "const express = require('express');\nconst fs = require('fs');\nconst app = express();\n"
     assert ids(head + guarded) == set()
     assert "SS004" in ids(head + open_)
+
+
+# ---------------------------------------------------------------------------------------------- more frameworks
+def test_nextjs_pages_api_default_export_is_an_endpoint():
+    files = {"pages/api/run.ts": "import { exec } from 'child_process';\nimport type { NextApiRequest, NextApiResponse } from 'next';\n"
+                                 "export default function handler(req: NextApiRequest, res: NextApiResponse) {\n"
+                                 "  exec('ls ' + req.query.dir);\n  res.status(200).end();\n}\n",
+             "lib/util.ts": "import { exec } from 'child_process';\nexport function helper(req: any, name: string) { exec('ls ' + req.query.dir); }\n"}
+    found = scan_project(files).findings
+    assert [(f.rule_id, f.location.file, f.confidence.name) for f in found] == [("SS002", "pages/api/run.ts", "HIGH")]
+
+
+def test_nextjs_app_router_route_handlers():
+    src = ("import { NextResponse } from 'next/server';\nimport { exec } from 'child_process';\n"
+           "export async function POST(request: Request) {\n  const body = await request.json();\n  exec('convert ' + body.file);\n"
+           "  return NextResponse.json({ ok: true });\n}\n"
+           "export async function GET(request: Request) {\n  const url = new URL(request.url);\n"
+           "  return NextResponse.redirect(url.searchParams.get('next'));\n}\n")
+    found = {f.rule_id for f in scan_project({"app/api/run/route.ts": src}).findings}
+    assert found == {"SS002", "SS009"}
+    safe = ("import { NextResponse } from 'next/server';\nexport async function GET(request: Request) {\n"
+            "  const url = new URL(request.url);\n  return NextResponse.redirect(new URL('/done', url.origin));\n}\n")
+    assert scan_project({"app/api/done/route.ts": safe}).findings == []
+
+
+def test_aws_lambda_handlers_take_the_event_as_input():
+    src = "const { exec } = require('child_process');\nexports.handler = async (event) => {\n  exec('echo ' + event.queryStringParameters.name);\n  return { statusCode: 200 };\n};\n"
+    assert "SS002" in ids(src, "index.js")
+    plain = "const { exec } = require('child_process');\nexports.other = async (event) => { exec('echo ' + event.name); };\n"
+    assert ids(plain, "index.js") == set()
+
+
+@pytest.mark.parametrize("route", [
+    "server.route({ method: 'GET', path: '/x', handler: (request, h) => { exec('ls ' + request.query.d); return 'ok'; } });",
+    "server.route([{ method: 'POST', path: '/x', options: { handler: async function (request, h) { exec('ls ' + request.payload.d); return h.response(); } } }]);",
+])
+def test_hapi_route_configuration_registers_handlers(route):
+    src = f"const Hapi = require('@hapi/hapi');\nconst {{ exec }} = require('child_process');\nconst server = Hapi.server({{ port: 3000 }});\n{route}\n"
+    assert "SS002" in ids(src)
+
+
+def test_hapi_server_state_is_not_input_and_redirects_are_sinks():
+    src = ("const Hapi = require('@hapi/hapi');\nconst server = Hapi.server({});\n"
+           "server.route({ method: 'GET', path: '/a', handler: (request, h) => h.redirect(request.query.next) });\n"
+           "server.route({ method: 'GET', path: '/b', handler: (request, h) => h.redirect('/x/' + request.auth.credentials.name) });\n")
+    found = scan(src, "server.js").findings
+    assert [(f.rule_id, f.location.line) for f in found] == [("SS009", 3)]
+
+
+# ---------------------------------------------------------------------------------------------- XPath, LDAP, prototype pollution
+NEW_IMPORTS = ("const xpath = require('xpath');\nconst ldap = require('ldapjs');\nconst _ = require('lodash');\n"
+               "const ldapEscape = require('ldap-escape');")
+
+
+@pytest.mark.parametrize(("body", "rule"), [
+    ("xpath.select(\"//user[name='\" + req.query.n + \"']\", doc);", "SS012"),
+    ("const client = ldap.createClient({ url: 'ldap://x' });\nclient.search('dc=x', { filter: '(uid=' + req.query.u + ')' }, () => {});", "SS013"),
+    ("const client = ldap.createClient({ url: 'ldap://x' });\nclient.bind('uid=' + req.body.user + ',dc=x', 'pw', () => {});", "SS013"),
+    ("const tgt = {}; tgt[req.body.a][req.body.b] = 1;", "SS014"),
+    ("_.set({}, req.body.path, 1);", "SS014"),
+])
+def test_xpath_ldap_and_prototype_pollution_sinks(body, rule):
+    assert rule in ids(express(body, NEW_IMPORTS))
+
+
+@pytest.mark.parametrize("body", [
+    "xpath.select('//user[name=$n]', doc, false);",
+    "const client = ldap.createClient({ url: 'ldap://x' });\nclient.search('dc=x', { filter: '(uid=' + ldapEscape.filter`${req.query.u}` + ')' }, () => {});",
+    "const tgt = {}; tgt.a.b = req.body.v; tgt['x']['y'] = req.body.v;",
+    "const counts = {}; counts[req.body.k] = 1;",
+    "_.set({}, 'a.b', req.body.v);",
+])
+def test_look_alikes_for_the_new_injection_classes_are_quiet(body):
+    assert ids(express(body, NEW_IMPORTS)) == set()
+
+
+# ---------------------------------------------------------------------------------------------- EJS / Handlebars templates
+ROUTE = ("const express = require('express');\nconst app = express();\n"
+         "app.get('/p', (req, res) => { res.render('profile', { name: req.query.name, bio: req.query.bio, id: parseInt(req.query.id) }); });\n")
+
+
+def render_findings(template_name: str, template: str):
+    files = {"app.js": ROUTE, f"views/{template_name}": template}
+    return [(f.rule_id, f.location.file, f.location.line) for f in scan_project(files).findings]
+
+
+def test_ejs_raw_output_of_a_request_value_is_xss_at_the_template_line():
+    found = render_findings("profile.ejs", "<h1><%= name %></h1>\n<div><%- bio %></div>\n<p><%- name %></p>\n<i><%- id %></i>\n")
+    assert sorted(found) == [("SS006", "views/profile.ejs", 2), ("SS006", "views/profile.ejs", 3)]
+
+
+@pytest.mark.parametrize("template", [
+    "<div><%= bio %></div>",
+    "<div><%- escapeHtml(bio) %></div>",
+    "<div><%- JSON.stringify(bio) %></div>",
+    "<div><%- 'static' %></div>",
+    "<div><%- title %></div>",
+    "<% const x = 'safe'; %><div><%- x %></div>",
+])
+def test_ejs_escaped_neutralised_and_unrelated_outputs_are_quiet(template):
+    assert render_findings("profile.ejs", template) == []
+
+
+def test_ejs_loop_variables_and_includes_follow_the_context():
+    files = {"app.js": ("const express = require('express');\nconst app = express();\n"
+                        "app.get('/p', (req, res) => { res.render('list', { items: req.body.items }); });\n"),
+             "views/list.ejs": "<ul><% items.forEach(function (item) { %><li><%- item.title %></li><% }) %></ul>\n<%- include('footer') %>\n",
+             "views/footer.ejs": "<footer><%- items.length %> <%- items[0] %></footer>\n"}
+    found = {(f.location.file, f.location.line) for f in scan_project(files).findings if f.rule_id == "SS006"}
+    assert found == {("views/list.ejs", 1), ("views/footer.ejs", 1)}
+
+
+def test_handlebars_triple_stash_and_blocks():
+    template = "<p>{{name}}</p>\n<p>{{{bio}}}</p>\n{{#each items}}<li>{{{this.title}}}</li>{{/each}}\n{{{ id }}}\n"
+    assert render_findings("profile.hbs", template) == [("SS006", "views/profile.hbs", 2)]
+
+
+def test_prototype_pollution_needs_both_keys_from_the_attacker():
+    both = "const t = {}; t[req.body.a][req.body.b] = 1;"
+    one = "const t = {}; t[req.body.a]['fixed'] = 1;"
+    helper = ("const express = require('express');\nconst app = express();\nconst store = {};\n"
+              "function put(a, b) { store[a][b] = 1; }\napp.get('/y', (req, res) => { put(req.query.k, 'fixed'); });\n")
+    assert "SS014" in ids(express(both))
+    assert "SS014" not in ids(express(one))
+    assert "SS014" not in ids(express("const t = {}; const k = 'fixed'; t[req.body.a][k] = 1;"))
+    assert "SS014" not in ids(helper)
+
+
+def test_ejs_include_of_a_variable_template_is_not_an_output():
+    files = {"app.js": ROUTE.replace("'profile'", "'wrap'").replace("bio: req.query.bio", "bio: req.query.bio, part: req.query.part"),
+             "views/wrap.ejs": "<main><%- include(part) %></main>\n"}
+    assert scan_project(files).findings == []

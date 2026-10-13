@@ -238,7 +238,7 @@
     "false_positives": [],
     "false_negatives": [],
     "meta": {
-      "seconds": 0.353,
+      "seconds": 0.315,
       "loc": 1277,
       "diagnostics": []
     }
@@ -1028,7 +1028,7 @@
       ]
     ],
     "meta": {
-      "seconds": 0.992
+      "seconds": 0.955
     }
   }
 }

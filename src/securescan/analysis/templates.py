@@ -18,7 +18,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TEMPLATE_SUFFIXES = (".html", ".htm", ".jinja", ".jinja2", ".j2")
+TEMPLATE_SUFFIXES = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".ejs", ".hbs", ".handlebars")
+_VIEW_SUFFIXES = (".ejs", ".hbs", ".handlebars", ".html")  # a render call may leave the extension out (`res.render("index")`)
 
 # filters that mark a value as already safe
 _SAFE_FILTERS = frozenset({"safe", "safeseq"})
@@ -216,6 +217,11 @@ class _Parser:
 
 def parse_template(path: str, text: str) -> TemplateInfo | None:
     """Analyse one template file; None when it contains no template syntax at all."""
+    low = path.lower()
+    if low.endswith((".ejs", ".hbs", ".handlebars")):
+        from securescan.analysis.js_templates import parse_ejs, parse_handlebars
+
+        return parse_ejs(path, text) if low.endswith(".ejs") else parse_handlebars(path, text)
     if "{{" not in text and "{%" not in text:
         return None
     return _Parser(path, text).run()
@@ -239,7 +245,8 @@ class TemplateIndex:
         name = name.lstrip("/")
         if not name:
             return []
-        hits = [t for p, t in self.by_path.items() if p == name or p.endswith("/" + name)]
+        names = [name] if name.lower().endswith(TEMPLATE_SUFFIXES) else [name + s for s in _VIEW_SUFFIXES]
+        hits = [t for p, t in self.by_path.items() if any(p == n or p.endswith("/" + n) for n in names)]
         if len(hits) > 1 and near:
             def shared(t: TemplateInfo) -> int:
                 n = 0

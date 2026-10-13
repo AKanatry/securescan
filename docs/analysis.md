@@ -253,6 +253,14 @@ decided per receiver, because a module may use several) and NestJS decorators, r
 function, an imported controller method, an instance method of an exported class) and marks the **request parameter**
 as the source. The response and `next` are not input. Names do not matter (`req`, `request`, `ctx`).
 
+Besides `app.get(...)`-style registrations the entry points are: handler *factories* and wrappers in a registration
+(`app.post(p, login())`, `asyncHandler(search())` - the function that is returned or wrapped), Hapi's `server.route({ method, path,
+handler })` configuration objects, Next.js (`pages/api/**` default exports and `app/**/route.ts` verb functions, found by file
+location), AWS Lambda (`exports.handler = async (event) => ...`), and - one confidence level lower - any function shaped like a
+handler (`(req, res)` that calls `res.send/json/...`) that no registration reached (routes loaded dynamically, helper modules).
+What the server stores on the request (`req.session`, `req.user`, `req.app`, Hapi's `request.auth`, Koa's `ctx.state`) is not
+input.
+
 **Rules** live in `rules/data/javascript_taint.yml`. A module is analysed with the rule set of its own language
 (`TaintSpec.for_language`): names such as `fetch`, `filter` or `get` mean different things in Python and JavaScript, and
 sharing one set made a Python function called `fetch` an SSRF sink.
@@ -274,11 +282,22 @@ Two mechanisms were needed because JavaScript is written differently from the Py
   parameters are now `OUTER` facts in the nested function; sinks they reach are recorded in `Summary.outer_sinks` and
   applied by the enclosing function to its own parameters, so a caller that passes tainted data reaches them.
 
+**Templates.** EJS (`<%- x %>` raw output, `include`, `forEach`/`for...of` aliases) and Handlebars (`{{{ x }}}`, `{{#each}}`,
+partials) are analysed like Jinja: the unescaped outputs of a view are matched against what `res.render("view", {...})`
+(also Fastify `reply.view`, Hapi `h.view`) passes in, and a tainted one is an XSS reported at the template line. A view name
+without extension resolves to `.ejs`, `.hbs`, `.handlebars` or `.html`.
+
+**More classes.** XPath injection (`xpath.select/evaluate/parse`), LDAP injection (`ldapjs` `search`/`bind`, with `ldap-escape`
+as the sanitizer) and prototype pollution (`obj[a][b] = v` where *both* keys are attacker data - the lowering emits a
+`__proto_write(a, b)` call and the sink requires real taint on both - and `lodash.set` with an attacker path). `lodash.merge` and
+`defaultsDeep` are deliberately not sinks: current versions are patched, and without reading `package.json` a rule would only
+produce noise.
+
 **Limits.** The front end is not a JavaScript semantics: no `this` binding beyond constructor functions and methods, no
 prototype chains beyond `F.prototype.m = fn`, no `eval`-built code, no getters/setters, no `async` ordering (an `await` is
 transparent), no module bundling or path aliases beyond relative imports, no JSX component data flow beyond the values written
-into elements (`dangerouslySetInnerHTML`). Frameworks that are not recognised (Hapi, Sails, Next.js API routes, serverless
-`(event, context)` handlers) produce no entry points, so only their pattern findings appear. Vulnerability classes without a
-rule (XPath and LDAP injection, prototype pollution, ReDoS from a static regex) are not found. Browser sources are the URL
+into elements (`dangerouslySetInnerHTML`). Frameworks that are not recognised (Sails, Meteor, GraphQL resolvers, Next.js server actions) produce no entry points
+unless a function is shaped like a handler, so mostly their pattern findings appear. Vulnerability classes without a rule
+(ReDoS from a static regex, NoSQL operator injection, client-side framework sinks) are not found. Browser sources are the URL
 (`location.*`, `document.referrer`, `URLSearchParams` built from it) and `localStorage`; values from `fetch` responses are not
 treated as attacker input (stored XSS is out of scope for the whole tool).

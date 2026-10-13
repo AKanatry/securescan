@@ -166,7 +166,7 @@ change left both unchanged (Python corpus 112/0/0, held-out 61/0/4, standard lib
 
 | Set | Labeled lines | First run (untuned) | After modelling the gaps it showed |
 |---|--:|---|---|
-| Tuned corpus `benchmarks/corpus/js` (Express, TypeScript services, NestJS, cross-file controllers, crypto/config, blind-evaluation regressions) | 65 | 48 lines: TP 42 / FP 4 / FN 6 (P 0.91, R 0.88); the 13 crypto/config lines: TP 12 / FN 1 | 65 / 0 / 0 |
+| Tuned corpus `benchmarks/corpus/js` (Express, TypeScript services, NestJS, Next.js, Hapi, Lambda, EJS/Handlebars, XPath/LDAP/pollution, cross-file controllers, crypto/config, blind-evaluation regressions) | 80 | 48 lines: TP 42 / FP 4 / FN 6 (P 0.91, R 0.88); the 13 crypto/config lines: TP 12 / FN 1 | 80 / 0 / 0 |
 | **Held-out `benchmarks/holdout/js`** (a CommonJS blog, Fastify + Koa in ES modules, a layered TypeScript Express app, browser code) | 29 → 27⁶ | **TP 18 / FP 3 / FN 11 (P 0.86, R 0.62, F1 0.72)** | 27 / 0 / 0 |
 
 Read the second row as the honest estimate: **on code written in styles the engine had not been tuned on, the JavaScript

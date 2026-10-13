@@ -1,0 +1,12 @@
+<%# Corpus: EJS. <%- writes the value raw, <%= escapes it. %>
+<h1><%= name %></h1>
+<div class="bio"><%- bio %></div> <%# VULN: SS006 %>
+<p><%- escapeHtml(bio) %></p>
+<ul>
+<% comments.forEach(function (comment) { %>
+  <li><%- comment.body %></li> <%# VULN: SS006 %>
+  <li><%= comment.author %></li>
+<% }) %>
+</ul>
+<span><%- pageId %></span>
+<%- include('footer') %>

@@ -939,6 +939,14 @@ class JsLowerer:
             return [self.import_module(spec, self.text(left), e)]
         target = self.target_expr(left)
         out: list[ast.stmt] = [mk(ast.Assign, e, targets=[target], value=value)]
+        if left.type == "subscript_expression":
+            # ``obj[a][b] = v`` with computed keys: if ``a`` can be "__proto__" the write lands on Object.prototype
+            inner = self.field(left, "object")
+            keys = [self.field(left, "index"), self.field(inner, "index") if inner is not None
+                    and inner.type == "subscript_expression" else None]
+            if all(k is not None and k.type not in {"string", "number"} for k in keys):
+                out.append(mk(ast.Expr, e, value=mk(ast.Call, e, func=self.name("__proto_write", e),
+                                                      args=[self.expr(k) for k in keys], keywords=[])))
         if re.sub(r"\s+", "", self.text(left)) in _REDIRECT_TARGETS:
             out.append(mk(ast.Expr, e, value=mk(ast.Call, e, func=self.name("__redirect", e), args=[copy.deepcopy(value)],
                                                   keywords=[])))

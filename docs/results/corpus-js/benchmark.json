@@ -1,5 +1,5 @@
 {
-  "truth": 65,
+  "truth": 80,
   "securescan": {
     "per_rule": {
       "SS001": {
@@ -11,7 +11,7 @@
         "f1": 1.0
       },
       "SS002": {
-        "tp": 10,
+        "tp": 14,
         "fp": 0,
         "fn": 0,
         "precision": 1.0,
@@ -43,7 +43,7 @@
         "f1": 1.0
       },
       "SS006": {
-        "tp": 6,
+        "tp": 11,
         "fp": 0,
         "fn": 0,
         "precision": 1.0,
@@ -67,7 +67,31 @@
         "f1": 1.0
       },
       "SS009": {
-        "tp": 4,
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS012": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS013": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS014": {
+        "tp": 2,
         "fp": 0,
         "fn": 0,
         "precision": 1.0,
@@ -148,7 +172,7 @@
       }
     },
     "overall": {
-      "tp": 65,
+      "tp": 80,
       "fp": 0,
       "fn": 0,
       "precision": 1.0,
@@ -159,7 +183,7 @@
     "false_negatives": [],
     "meta": {
       "seconds": 0.391,
-      "loc": 661,
+      "loc": 797,
       "diagnostics": []
     }
   }

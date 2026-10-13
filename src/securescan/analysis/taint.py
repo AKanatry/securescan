@@ -68,6 +68,8 @@ _PATH_RE = re.compile(r"^/[A-Za-z0-9_~%.\-]")
 
 def has_fixed_path(node: ast.expr | None) -> bool:
     """True for ``"/products/" + x``: a path on this site (the second character is not a slash or backslash)."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "URL" and node.args:
+        return has_fixed_path(node.args[0])  # new URL("/done", base): the path is fixed, only the base is open
     return node is not None and bool(_PATH_RE.match(_leading_text(node)))
 
 
@@ -948,6 +950,8 @@ class FunctionAnalyzer:
                 selected.append((recv, None))
             if how == NameMatcher.SUFFIX and sink.args and node.args and                     isinstance(node.args[0], ast.Constant):
                 continue
+            if sink.when == "all_real" and not all(any(not t.symbolic for t in ts.values()) for ts, _ in selected):
+                continue  # every selected argument must carry attacker data (`obj[a][b] = v` needs both keys)
             sink_step = self.step("sink", node, f"Reaches `{_short(q)}` ({sink.vuln})")
             for ts, arg_node in selected:
                 if sink.vuln in _ORIGIN_VULNS and has_fixed_origin(arg_node):
@@ -955,7 +959,7 @@ class FunctionAnalyzer:
                 if sink.vuln == "open-redirect" and has_fixed_path(arg_node):
                     continue
                 for fact in ts.values():
-                    if fact.is_sanitized_for(sink.vuln):
+                    if fact.is_sanitized_for(sink.vuln) or (sink.when == "all_real" and fact.symbolic):
                         continue
                     self.record(fact, sink.vuln, q, self.loc(node), self.code(node), conf, sink_step)
 
