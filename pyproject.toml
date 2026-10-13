@@ -5,11 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "securescan"
 version = "0.1.0"
-description = "Static security analysis platform: taint analysis, pattern detectors and secret scanning for Python."
+description = "Static security analysis platform: taint analysis, pattern detectors and secret scanning for Python, JavaScript and TypeScript."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["pyyaml>=6.0"]
+dependencies = [
+  "pyyaml>=6.0",
+  # JavaScript/TypeScript front end. tree-sitter 0.26.0 crashed the interpreter (access violation) on ordinary
+  # inputs during traversal on Windows/CPython 3.14; 0.25.2 does not.
+  "tree-sitter>=0.25,<0.26",
+  "tree-sitter-javascript>=0.25",
+  "tree-sitter-typescript>=0.23",
+]
 
 [project.optional-dependencies]
 server = [

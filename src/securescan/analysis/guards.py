@@ -45,6 +45,11 @@ _TRANSPARENT_FUNCS = frozenset({
 })
 _PATH_NORMALIZERS = frozenset({"os.path.realpath", "os.path.abspath", "os.path.normpath"})
 _SAFE_NUMERIC_TYPES = frozenset({"int", "float", "bool"})
+_STARTS_WITH = frozenset({"startswith", "startsWith"})
+_URL_PARTS = frozenset({"hostname", "host", "origin", "protocol", "port"})
+# a charset that also admits "." (a hostname-like value) still carries no quote, space, separator or markup
+# character, but "a/../b"-style traversal needs only dots and slashes, and a hostname is a valid SSRF/redirect target
+_DOTTED = frozenset({"sql-injection", "command-injection", "code-injection", "xss", "ssti"})
 
 # a character class made only of alphanumerics/underscore/hyphen, or \w / \d, optionally quantified
 _SAFE_CLASS = r"(?:\[(?:[A-Za-z0-9_\-]|\\w|\\d|\\-|[A-Za-z]-[A-Za-z]|[0-9]-[0-9])+\]|\\w|\\d|[A-Za-z0-9_])"
@@ -70,6 +75,19 @@ def regex_is_safe_charset(pattern: str, *, full: bool) -> bool:
     return bool(p) and bool(_SAFE_REGEX.match(p))
 
 
+_CLASS_BODY = re.compile(r"\[([^\]]*)\]")
+
+
+def regex_charset_classes(pattern: str, *, full: bool) -> frozenset[str] | None:
+    """The vulnerability classes a value matching ``pattern`` can no longer carry (None: no guarantee)."""
+    if regex_is_safe_charset(pattern, full=full):
+        return _ALL
+    undotted = _CLASS_BODY.sub(lambda m: "[" + m.group(1).replace("\\.", "").replace(".", "") + "]", pattern)
+    if undotted != pattern and regex_is_safe_charset(undotted, full=full):
+        return _DOTTED
+    return None
+
+
 @dataclass(slots=True)
 class GuardContext:
     qualify: Callable[[ast.expr], str]
@@ -89,7 +107,7 @@ class GuardContext:
         if isinstance(node, ast.Dict):
             return all(isinstance(k, ast.Constant) for k in node.keys if k is not None)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in \
-                {"frozenset", "set", "tuple", "list"} and len(node.args) == 1:
+                {"frozenset", "set", "tuple", "list", "Set"} and len(node.args) == 1:
             return self.const_collection(node.args[0], _depth + 1)
         if isinstance(node, ast.Name):
             value = self.value_of(node.id)
@@ -114,6 +132,10 @@ class GuardContext:
 
 def target_key(node: ast.expr, ctx: GuardContext) -> str | None:
     """Map an expression like ``x.strip().lower()`` / ``urlparse(u).netloc`` back to the variable path."""
+    if isinstance(node, ast.Attribute) and node.attr in _URL_PARTS and isinstance(node.value, ast.Name):
+        built = ctx.value_of(node.value.id)  # `u.hostname` of `const u = new URL(x)` is a check on the whole URL
+        if isinstance(built, ast.Call) and ctx.qualify(built.func).rsplit(".", 1)[-1] == "URL":
+            return node.value.id
     chain = _chain(node)
     if chain is not None:
         return ".".join(chain)
@@ -196,6 +218,9 @@ def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> li
             key = target_key(left, ctx)
             return [Effect(key, _ALL, None, (right,))] if key else []
         return []
+    js = _js_compare_effects(test, polarity, ctx)
+    if js is not None:
+        return js
     if isinstance(op, ast.Eq | ast.NotEq | ast.Is | ast.IsNot):
         holds = polarity if isinstance(op, ast.Eq | ast.Is) else not polarity
         if not holds:
@@ -216,9 +241,62 @@ def _compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> li
     return []
 
 
+def _int_const(node: ast.expr) -> int | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        inner = _int_const(node.operand)
+        return -inner if inner is not None else None
+    return None
+
+
+def _js_compare_effects(test: ast.Compare, polarity: bool, ctx: GuardContext) -> list[Effect] | None:
+    """JavaScript idioms: ``s.charAt(0) === "/"``, ``s[1] !== "/"``, ``ALLOWED.indexOf(s) >= 0``.
+
+    Returns None when ``test`` is none of them (the generic comparison rules then apply).
+    """
+    if ctx.module.language != "javascript":
+        return None
+    op, left, right = test.ops[0], test.left, test.comparators[0]
+    # position of a character in a string compared with "/"
+    if isinstance(op, ast.Eq | ast.NotEq) and isinstance(right, ast.Constant) and right.value == "/":
+        holds = polarity if isinstance(op, ast.Eq) else not polarity
+        subject: ast.expr | None = None
+        index: int | None = None
+        if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "charAt" \
+                and len(left.args) == 1:
+            subject, index = left.func.value, _int_const(left.args[0])
+        elif isinstance(left, ast.Subscript):
+            subject, index = left.value, _int_const(left.slice)
+        if subject is not None and index is not None:
+            key = target_key(subject, ctx)
+            if key and holds and index == 0:
+                return [Effect(key, frozenset({REL_SLASH}), None)]
+            if key and not holds and index == 1:
+                return [Effect(key, frozenset({NO_DOUBLE_SLASH}), None)]
+            return []
+    # membership through indexOf
+    if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "indexOf" \
+            and len(left.args) >= 1 and ctx.const_collection(left.func.value):
+        n = _int_const(right)
+        found: bool | None = None
+        if n is not None:
+            if (isinstance(op, ast.GtE) and n == 0) or (isinstance(op, ast.Gt) and n == -1) \
+                    or (isinstance(op, ast.NotEq) and n == -1):
+                found = True
+            elif (isinstance(op, ast.Lt) and n == 0) or (isinstance(op, ast.Eq) and n == -1):
+                found = False
+        if found is not None:
+            key = target_key(left.args[0], ctx)
+            if key and found == polarity:
+                return [Effect(key, _ALL, None)]
+            return []
+    return None
+
+
 def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Effect]:
     func = test.func
-    if isinstance(func, ast.Attribute) and func.attr == "startswith" and test.args:
+    if isinstance(func, ast.Attribute) and func.attr in _STARTS_WITH and test.args:
         # open-redirect idiom: a value that starts with "/" but not "//" is a relative path on this host
         lit = test.args[0]
         key = target_key(func.value, ctx)
@@ -241,10 +319,20 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
             return [Effect(key, _ALL, None)] if key else []
         if func.attr in {"match", "fullmatch"} and test.args and polarity:
             pat = ctx.regex_text(func.value)
-            if pat is not None and regex_is_safe_charset(pat, full=func.attr == "fullmatch"):
+            classes = regex_charset_classes(pat, full=func.attr == "fullmatch") if pat is not None else None
+            if classes is not None:
                 key = target_key(test.args[0], ctx)
-                return [Effect(key, _ALL, None)] if key else []
-        if func.attr in {"startswith", "is_relative_to"} and polarity:
+                return [Effect(key, classes, None)] if key else []
+        if func.attr == "test" and test.args and polarity and ctx.module.language == "javascript":
+            pat = ctx.regex_text(func.value)  # /^[a-z]+$/.test(x): the lowering keeps the regex literal's source
+            classes = regex_charset_classes(pat, full=False) if pat is not None else None
+            if classes is not None:
+                key = target_key(test.args[0], ctx)
+                return [Effect(key, classes, None)] if key else []
+        if func.attr in {"includes", "has"} and test.args and polarity and ctx.module.language == "javascript"                 and ctx.const_collection(func.value):  # ["a", "b"].includes(x) / ALLOWED.has(x)
+            key = target_key(test.args[0], ctx)
+            return [Effect(key, _ALL, None)] if key else []
+        if func.attr in {*_STARTS_WITH, "is_relative_to"} and polarity:
             inner = func.value
             if not isinstance(inner, ast.Call):
                 key = target_key(inner, ctx)  # variable previously passed through realpath/abspath/resolve
@@ -267,9 +355,10 @@ def _call_effects(test: ast.Call, polarity: bool, ctx: GuardContext) -> list[Eff
             return [Effect(key, _ALL, None)] if key else []
     if qn in {"re.match", "re.fullmatch"} and len(test.args) >= 2 and polarity:
         pat = ctx.regex_text(test.args[0])
-        if pat is not None and regex_is_safe_charset(pat, full=qn == "re.fullmatch"):
+        classes = regex_charset_classes(pat, full=qn == "re.fullmatch") if pat is not None else None
+        if classes is not None:
             key = target_key(test.args[1], ctx)
-            return [Effect(key, _ALL, None)] if key else []
+            return [Effect(key, classes, None)] if key else []
     if qn in {"os.path.isabs"} and not polarity and test.args:
         key = target_key(test.args[0], ctx)
         return [Effect(key, _PATH, None)] if key else []

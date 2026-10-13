@@ -1,0 +1,545 @@
+# SecureScan taint specification for JavaScript and TypeScript (Node.js, Express, browsers).
+#
+# Same format as python_taint.yml. Names are matched against import-resolved qualified names: `require("child_process")`,
+# `import cp from "child_process"` and `const { exec } = require("child_process")` all make `exec(...)` match
+# `child_process.exec`. Package names are written with dots instead of slashes and hyphens become underscores
+# (`node-fetch` -> `node_fetch`, `fs/promises` -> `fs.promises`).
+#
+# Route handlers are recognised in code (Express / Fastify / Koa / NestJS): their request parameter is the HTTP source and
+# is typed (`express.Request`, `express.Response`), which is what the `express.Response.*` names below refer to.
+
+sources:
+  - id: node.process.argv
+    kind: cli
+    trust: local
+    names: [process.argv]
+  - id: node.process.env
+    kind: env
+    trust: local
+    names: [process.env]
+  - id: browser.location
+    kind: http
+    trust: remote
+    names:
+      - window.location.search
+      - window.location.hash
+      - window.location.href
+      - window.location.pathname
+      - document.location.search
+      - document.location.hash
+      - document.location.href
+      - location.search
+      - location.hash
+      - location.href
+      - location.pathname
+      - document.referrer
+      - document.cookie
+      - document.URL
+      - window.name
+      - localStorage.getItem
+      - sessionStorage.getItem
+
+types:
+  sqlite3.verbose: sqlite3
+  sqlite3.Database: sqlite3.Database
+  mysql.createConnection: mysql.Connection
+  mysql.createPool: mysql.Pool
+  mysql2.createConnection: mysql.Connection
+  mysql2.createPool: mysql.Pool
+  mysql2.promise.createConnection: mysql.Connection
+  mysql2.promise.createPool: mysql.Pool
+  pg.Pool: pg.Pool
+  pg.Client: pg.Client
+  sequelize.Sequelize: sequelize.Sequelize
+  knex: knex.Knex
+  knex.knex: knex.Knex
+  fastify.FastifyReply.status: fastify.FastifyReply
+  fastify.FastifyReply.code: fastify.FastifyReply
+  fastify.FastifyReply.type: fastify.FastifyReply
+  fastify.FastifyReply.header: fastify.FastifyReply
+  fastify.FastifyReply.headers: fastify.FastifyReply
+  fastify.FastifyReply.cookie: fastify.FastifyReply
+  # jQuery: `$(...)` and the methods that return the same wrapped set
+  "$": jquery.jQuery
+  jQuery: jquery.jQuery
+  jquery: jquery.jQuery
+  jquery.jQuery.find: jquery.jQuery
+  jquery.jQuery.parent: jquery.jQuery
+  jquery.jQuery.children: jquery.jQuery
+  jquery.jQuery.closest: jquery.jQuery
+  jquery.jQuery.first: jquery.jQuery
+  jquery.jQuery.last: jquery.jQuery
+  jquery.jQuery.eq: jquery.jQuery
+  jquery.jQuery.filter: jquery.jQuery
+  jquery.jQuery.siblings: jquery.jQuery
+  jquery.jQuery.addClass: jquery.jQuery
+  jquery.jQuery.removeClass: jquery.jQuery
+  jquery.jQuery.css: jquery.jQuery
+  jquery.jQuery.attr: jquery.jQuery
+  jquery.jQuery.show: jquery.jQuery
+  jquery.jQuery.hide: jquery.jQuery
+  jquery.jQuery.empty: jquery.jQuery
+  express.Response.status: express.Response
+  express.Response.set: express.Response
+  express.Response.header: express.Response
+  express.Response.type: express.Response
+  express.Response.contentType: express.Response
+  express.Response.cookie: express.Response
+  express.Response.append: express.Response
+  express.Response.location: express.Response
+  express.Response.vary: express.Response
+  express.Response.attachment: express.Response
+
+neutral:
+  - console.*
+  - Array.isArray
+  - Number.isInteger
+  - Number.isFinite
+  - Number.isSafeInteger
+  - Number.isNaN
+  - typeof
+  - isNaN
+  - isFinite
+  - Object.hasOwn
+
+propagators:
+  - String
+  - Object.keys
+  - Object.values
+  - Object.entries
+  - Object.assign
+  - Object.fromEntries
+  - Object.freeze
+  - JSON.parse
+  - JSON.stringify
+  - Buffer.from
+  - Buffer.concat
+  - Array.from
+  - Array.of
+  - encodeURI
+  - decodeURI
+  - decodeURIComponent
+  - atob
+  - btoa
+  - path.join
+  - path.resolve
+  - path.normalize
+  - path.relative
+  - path.dirname
+  - path.format
+  - path.posix.*
+  - util.format
+  - url.parse
+  - url.resolve
+  - URL
+  - URLSearchParams
+  - querystring.parse
+  - querystring.stringify
+  - qs.parse
+  - qs.stringify
+  - lodash.merge
+  - lodash.assign
+  - lodash.cloneDeep
+  - lodash.get
+  - lodash.pick
+  - lodash.defaults
+
+propagator_methods:
+  - get
+  - getAll
+  - header
+  - param
+  - toLowerCase
+  - toUpperCase
+  - toLocaleLowerCase
+  - toLocaleUpperCase
+  - toString
+  - trim
+  - trimStart
+  - trimEnd
+  - substring
+  - substr
+  - slice
+  - concat
+  - padStart
+  - padEnd
+  - repeat
+  - normalize
+  - charAt
+  - at
+  - flat
+  - flatMap
+  - map
+  - filter
+  - reduce
+  - find
+  - replaceAll
+  - match
+  - matchAll
+  - exec
+  - toJSON
+  - then
+  - catch
+  - finally
+  - entries
+  - pipe
+  - toObject
+  - lean
+
+neutral_methods:
+  - includes
+  - indexOf
+  - lastIndexOf
+  - startsWith
+  - endsWith
+  - test
+  - has
+  - hasOwnProperty
+  - localeCompare
+  - some
+  - every
+  - isArray
+
+mutators:
+  - push
+  - unshift
+  - set
+  - add
+  - append
+  - assign
+
+sanitizers:
+  # conversions to numbers / booleans cannot carry an injection payload
+  - classes: ["*"]
+    names:
+      - parseInt
+      - parseFloat
+      - Number
+      - Boolean
+      - BigInt
+      - Number.parseInt
+      - Number.parseFloat
+      - Math.*
+      - validator.toInt
+      - validator.toFloat
+      - validator.toBoolean
+      - validator.toDate
+      - crypto.randomUUID
+      - crypto.randomBytes
+      - crypto.randomInt
+      - uuid.v4
+      - uuid.v1
+  - classes: [xss]
+    names:
+      - escape_html
+      - he.escape
+      - he.encode
+      - validator.escape
+      - lodash.escape
+      - underscore.escape
+      - xss
+      - xss_filters.inHTMLData
+      - xss_filters.inSingleQuotedAttr
+      - xss_filters.inDoubleQuotedAttr
+      - sanitize_html
+      - dompurify.sanitize
+      - DOMPurify.sanitize
+      - isomorphic_dompurify.sanitize
+      - sanitizer.escape
+      - sanitizer.sanitize
+  - classes: [xss, path-traversal, open-redirect, ssrf]
+    names:
+      - encodeURIComponent
+  - classes: [xss]
+    names:
+      - encodeURI
+  - classes: [sql-injection]
+    names:
+      - mysql.escape
+      - mysql.escapeId
+      - sqlstring.escape
+      - sqlstring.escapeId
+      - pg_format.literal
+      - pg_format.ident
+      - "*.escape"
+      - "*.escapeId"
+  - classes: [command-injection]
+    names:
+      - shell_escape
+      - shellescape
+      - shell_quote.quote
+      - shlex.quote
+  # not a sanitizer by itself: it marks the value as normalized, so a following `startsWith(base)` check proves containment
+  - classes: ["@normalized"]
+    names:
+      - path.resolve
+      - path.normalize
+      - path.join
+  - classes: [path-traversal]
+    names:
+      - path.basename
+      - sanitize_filename
+      - filenamify
+      - secure_filename
+
+sinks:
+  # ---- command injection -------------------------------------------------------------------------
+  - vuln: command-injection
+    names:
+      - child_process.exec
+      - child_process.execSync
+      - child_process.spawn
+      - child_process.spawnSync
+      - child_process.execFile
+      - child_process.execFileSync
+      - child_process.fork
+      - shelljs.exec
+      - execa
+      - execa.command
+      - execa.commandSync
+      - execa.shell
+      - cross_spawn
+      - cross_spawn.sync
+    args: [0]
+  # ---- code injection ----------------------------------------------------------------------------
+  - vuln: code-injection
+    names:
+      - eval
+      - vm.runInContext
+      - vm.runInNewContext
+      - vm.runInThisContext
+      - vm.compileFunction
+      - vm.Script
+      - setTimeout
+      - setInterval
+      - require
+      - import
+      - Function
+      # expression evaluators that reach the host: mathjs evaluates its parser's functions, which include `import`
+      - mathjs.eval
+      - mathjs.evaluate
+      - mathjs.parse
+      - safe_eval
+    args: [0]
+  - vuln: code-injection
+    names: [Function]
+    args: [1, 2, 3]
+  # ---- path traversal ----------------------------------------------------------------------------
+  - vuln: path-traversal
+    names:
+      - fs.readFile
+      - fs.readFileSync
+      - fs.createReadStream
+      - fs.writeFile
+      - fs.writeFileSync
+      - fs.appendFile
+      - fs.appendFileSync
+      - fs.createWriteStream
+      - fs.unlink
+      - fs.unlinkSync
+      - fs.readdir
+      - fs.readdirSync
+      - fs.stat
+      - fs.statSync
+      - fs.lstat
+      - fs.lstatSync
+      - fs.access
+      - fs.accessSync
+      - fs.exists
+      - fs.existsSync
+      - fs.rm
+      - fs.rmSync
+      - fs.rmdir
+      - fs.rmdirSync
+      - fs.mkdir
+      - fs.mkdirSync
+      - fs.open
+      - fs.openSync
+      - fs.truncate
+      - fs.opendir
+      - fs.promises.readFile
+      - fs.promises.writeFile
+      - fs.promises.appendFile
+      - fs.promises.unlink
+      - fs.promises.readdir
+      - fs.promises.stat
+      - fs.promises.rm
+      - fs.promises.rmdir
+      - fs.promises.mkdir
+      - fs.promises.access
+      - fs.promises.open
+      - fs_extra.*
+      - express.Response.sendFile
+      - express.Response.download
+      - fastify.FastifyReply.sendFile
+      - fastify.FastifyReply.download
+    args: [0]
+  - vuln: path-traversal
+    names:
+      - fs.rename
+      - fs.renameSync
+      - fs.copyFile
+      - fs.copyFileSync
+      - fs.symlink
+      - fs.link
+      - fs.promises.rename
+      - fs.promises.copyFile
+    args: [0, 1]
+  # ---- SQL injection -----------------------------------------------------------------------------
+  - vuln: sql-injection
+    names:
+      - sqlite3.Database.run
+      - sqlite3.Database.all
+      - sqlite3.Database.get
+      - sqlite3.Database.each
+      - sqlite3.Database.exec
+      - sqlite3.Database.prepare
+      - mysql.Connection.query
+      - mysql.Connection.execute
+      - mysql.Pool.query
+      - mysql.Pool.execute
+      - pg.Pool.query
+      - pg.Client.query
+      - sequelize.Sequelize.query
+      - knex.raw
+      - knex.Knex.raw
+      - better_sqlite3.prepare
+    args: [0]
+  - vuln: sql-injection
+    names:
+      - "*.query"
+      - "*.whereRaw"
+      - "*.orderByRaw"
+      - "*.havingRaw"
+      - "*.fromRaw"
+      - "*.joinRaw"
+      - "*._queryRawUnsafe"
+      - "*._executeRawUnsafe"
+    args: [0]
+  # ---- cross-site scripting ----------------------------------------------------------------------
+  - vuln: xss
+    names:
+      - express.Response.send
+      - express.Response.write
+      - express.Response.end
+      - fastify.FastifyReply.send
+      - koa.Context.__set_body
+    args: [0]
+    when: not_container
+  - vuln: xss
+    names:
+      - jquery.jQuery.html
+      - jquery.jQuery.append
+      - jquery.jQuery.prepend
+      - jquery.jQuery.after
+      - jquery.jQuery.before
+      - jquery.jQuery.replaceWith
+      - jquery.jQuery.wrap
+      - jquery.jQuery.wrapAll
+      - jquery.jQuery.wrapInner
+    args: [0]
+  - vuln: xss
+    names:
+      - "*.__set_innerHTML"
+      - "*.__set_outerHTML"
+      - document.write
+      - document.writeln
+      - dangerouslySetInnerHTML
+    args: [0]
+  - vuln: xss
+    names: ["*.insertAdjacentHTML"]
+    args: [1]
+  # ---- SSRF ----------------------------------------------------------------------------------------
+  - vuln: ssrf
+    names:
+      - axios.get
+      - axios.post
+      - axios.put
+      - axios.patch
+      - axios.delete
+      - axios.head
+      - axios.options
+      - axios.request
+      - got
+      - got.get
+      - got.post
+      - got.put
+      - got.patch
+      - got.delete
+      - request
+      - request.get
+      - request.post
+      - request.put
+      - request.delete
+      - superagent.get
+      - superagent.post
+      - superagent.put
+      - superagent.delete
+      - needle
+      - needle.get
+      - needle.post
+      - fetch
+      - node_fetch
+      - undici.request
+      - undici.fetch
+      - ky
+      - ky.get
+      - ky.post
+      - http.get
+      - http.request
+      - https.get
+      - https.request
+    args: [0]
+  # ---- open redirect -------------------------------------------------------------------------------
+  - vuln: open-redirect
+    names:
+      - express.Response.redirect
+      - fastify.FastifyReply.redirect
+      - koa.Context.redirect
+    args: [0, 1]
+  - vuln: open-redirect
+    names:
+      - window.location.assign
+      - window.location.replace
+      - location.assign
+      - location.replace
+      - document.location.assign
+      - document.location.replace
+      - __redirect
+    args: [0]
+  # ---- spawn("sh", ["-c", cmd]) and spawn(cmd, args, {shell: true}) run their arguments through a shell
+  - vuln: command-injection
+    names:
+      - child_process.spawn
+      - child_process.spawnSync
+      - child_process.execFile
+      - child_process.execFileSync
+    args: [1]
+    when: shell_wrapper
+  # ---- a MongoDB ``{$where: "..."}`` string runs as JavaScript inside the database (emitted by the lowering)
+  - vuln: code-injection
+    names:
+      - __where
+    args: [0]
+  # ---- template injection ----------------------------------------------------------------------------
+  - vuln: ssti
+    names:
+      - ejs.render
+      - ejs.compile
+      - pug.compile
+      - pug.render
+      - handlebars.compile
+      - Handlebars.compile
+      - nunjucks.renderString
+      - lodash.template
+      - underscore.template
+      - dot.template
+      - hogan.compile
+    args: [0]
+  # ---- unsafe deserialization ------------------------------------------------------------------------
+  - vuln: unsafe-deserialization
+    names:
+      - node_serialize.unserialize
+      - serialize.unserialize
+      - funcster.deepDeserialize
+    args: [0]

@@ -15,11 +15,15 @@ taught something, and what is next. Dates are 2026.
 | **6. Web UI** | design system (tokens, dark/light), dashboard, finding explorer, data-flow timeline, code viewer, playground, command palette, hand-built accessible charts | Vitest, Playwright, axe |
 | **7. Productionisation** | Alembic, multi-stage Docker, compose + Postgres, monitoring stack, CI/CD, docs | image run against PostgreSQL |
 | **8. Honesty pass** | held-out evaluation; dogfooding (16 → 0 findings); fixes driven by what both revealed | `docs/evaluation.md` |
+| **9. Second language** | JavaScript/TypeScript front end (tree-sitter → engine AST), Node/browser rule set, framework entry points, JS guards; per-language rule sets; closure and refined-field mechanisms shared with Python | tuned corpus, JS held-out first run, 3 real Node apps, 14 hand mutations |
 
 ## Decisions worth remembering
 
 * **Why Python/`ast` for Python?** The standard-library parser is exact, free and fast; the engine's effort goes into
-  analysis, not parsing. Trade-off: the target language is fixed (a language-neutral IR is a roadmap item).
+  analysis, not parsing. For JavaScript/TypeScript the same engine is reused by *lowering* tree-sitter trees into Python's
+  AST subset (`frontends/`) instead of designing a new IR: it reuses CFGs, guards, summaries and reports unchanged and kept the
+  Python results bit-identical. The price is that the "IR" is Python's AST in disguise; a designed language-neutral IR
+  remains a possible refactor.
 * **Summaries, not inlining.** A function is analysed once per summary change instead of once per call site.
 * **`@opaque` instead of dropping taint through unknown calls.** Dropping taint at every unmodelled call would kill recall;
   keeping it everywhere flooded XSS/path findings with database-derived data. A provenance marker keeps the taint for
@@ -41,11 +45,16 @@ taught something, and what is next. Dates are 2026.
 | Risk score: 1,000 info findings outscored one critical | per-severity saturation caps |
 | Axe found failing contrast in tokens and syntax colours | measure, don't eyeball: contrast is computed in CI |
 | `nul.py` "missing" in a test | Windows reserved device names; test on the platform you run on |
+| A Python function named `fetch` became an SSRF sink once the JavaScript rules were merged into one spec | rule sets are per language; check *both* corpora after touching shared data |
+| Every Fastify handler whose parameter was called `request` was silently clean | a Django-era special case (`request` is the request object) leaked into JavaScript; found only because the held-out set used the idiomatic name |
+| tree-sitter 0.26.0 crashed the interpreter (access violation, no Python traceback) after ~10 functions | native crashes are not exceptions: scan real, large inputs and pin the dependency; the minimiser needs an oracle that tells a crash from an ordinary error |
+| A ddmin run "minimised" a crash to one line of text | the oracle accepted any non-zero exit code; check the specific failure |
 
 ## Roadmap
 
 **Engine**
-- [ ] Language-neutral IR; JavaScript/TypeScript front end
+- [x] JavaScript/TypeScript front end (tree-sitter, lowered to the engine's AST; Express/Fastify/Koa/NestJS; held-out first run P 0.86 / R 0.62)
+- [ ] A designed language-neutral IR (the front end lowers to Python's `ast`); more frameworks (Hapi, Next.js API routes, serverless handlers), XPath/LDAP/prototype-pollution rules, EJS/Handlebars templates, Go/Java front ends
 - [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
 - [x] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
 - [ ] Callback registries (`HANDLERS[name] = fn` filled by decorators, event emitters)

@@ -194,7 +194,7 @@ respects sanitizers (`bleach.clean`, `escape`, ...).
 | Custom validators the engine cannot see (`if not is_valid(x): abort()`) | treated as no validation → potential false positive |
 | Open-redirect guards | `not v.startswith("/") or v.startswith("//")` is accepted as making `v` a same-host path; browsers also treat a leading `/\` as protocol-relative, so a check that rejects only `//` is a false negative (a tuple such as `("//", "/\\")` is the complete form and is recognised) |
 | Equality and containment against non-literals (`candidate != base`, `name in ALLOWED`) | accepted as a guard only while the other operand is a plain variable path carrying no attacker-controlled data at that point; a parameter counts as trusted (the caller's data is not known inside the callee), so `check(user_a, user_b)` can be a false negative |
-| Languages other than Python | not supported |
+| Languages other than Python, JavaScript and TypeScript | not supported. JavaScript/TypeScript are analysed by lowering to the engine's AST (§11) and have their own limits listed there |
 | Soundness | this is a bug *finder* (high precision, deliberately incomplete), not a verifier |
 
 ## 9. Complexity and performance
@@ -223,3 +223,62 @@ propagators: [mylib.transform]
 
 Name patterns: `a.b.c` (exact, import-resolved), `a.b.*` (prefix), `*.b.c` (suffix: any receiver, medium confidence).
 `vuln` values are the rule slugs (`securescan rules`).
+
+## 11. JavaScript and TypeScript (`frontends/`, `analysis/js_frameworks.py`)
+
+Node.js, browser and TypeScript code goes through the same analysis as Python. The way to do that is **lowering**, not a
+second engine: a [tree-sitter](https://tree-sitter.github.io/) parse tree is rewritten into the subset of Python's `ast` the
+engine already understands (`frontends/js_lower.py`), and everything after the front end - CFGs, guards, summaries, the
+fixpoint, reports - is shared. That kept the Python results untouched (the Python benchmarks and the standard-library scan
+are identical before and after) and gave JavaScript the whole precision machinery for free. The honest cost is that the
+"intermediate representation" is Python's AST in disguise rather than a designed language-neutral IR; a construct with no
+Python counterpart is either approximated or lowered to a tuple of its children, so that values still flow through it.
+
+What the lowering does:
+
+| JavaScript / TypeScript | Lowered to |
+|---|---|
+| `require("m")`, `import ... from "m"`, `export default` | `import` statements (module paths resolved like Python's, `node:` prefix removed); `module.exports = X` is recorded as the module's default export, so `require("./handler")` is the class `Handler` |
+| `` `ls ${dir}` `` | f-string |
+| `const { a, b: c = 1 } = req.query` | assignments `a = req.query.a`, `c = req.query.b or 1` |
+| arrow and function expressions | hoisted `def` before the statement; at module level named after what they are assigned to (`exports.list = function...` becomes `def list`), so other files can refer to `controllers.users.list` |
+| `function Handler(db) { this.show = (req, res) => ... }`, `Handler.prototype.m = ...` | a class: the body is `__init__`, `this.x = fn` and prototype members become methods; constructor locals that methods use (`const dao = new Dao(db)`) become fields (`self.dao`) |
+| TypeScript parameter types, parameter properties (`constructor(private db: Pool)`), decorators | annotations resolved through imports, fields, decorators (NestJS) |
+| `el.innerHTML = x`, `location = y`, `ctx.body = z`, `{ $where: s }` | the assignment plus a call (`el.__set_innerHTML(x)`, `__redirect(y)`, `ctx.__set_body(z)`, `__where(s)`) that the rule file names as a sink |
+| anything else | a tuple of the lowered children |
+
+**Entry points.** Python frameworks announce handlers with decorators; Node frameworks *register* functions. After indexing,
+`js_frameworks.py` finds `app.get(path, ...handlers)`, `router.route(p).post(fn)`, `app.use(fn)` (Express, Fastify, Koa -
+decided per receiver, because a module may use several) and NestJS decorators, resolves the function arguments (a local
+function, an imported controller method, an instance method of an exported class) and marks the **request parameter**
+as the source. The response and `next` are not input. Names do not matter (`req`, `request`, `ctx`).
+
+**Rules** live in `rules/data/javascript_taint.yml`. A module is analysed with the rule set of its own language
+(`TaintSpec.for_language`): names such as `fetch`, `filter` or `get` mean different things in Python and JavaScript, and
+sharing one set made a Python function called `fetch` an SSRF sink.
+
+**Guards** understand the idioms of the language: `/^[a-z0-9-]+$/.test(x)` (both anchors required; a charset that admits `.`
+protects against injection but not path traversal, SSRF or redirects), `["a", "b"].includes(x)` / `new Set([...]).has(x)` /
+`indexOf(x) >= 0`, `x.startsWith(base + path.sep)` after `path.resolve`, `s.charAt(0) === "/"` with `s.charAt(1) !== "/"`, host
+allow-lists on `new URL(x).hostname`, and the ternary `ok(x) ? x : fallback` (each branch is evaluated under what its condition
+proves).
+
+Two mechanisms were needed because JavaScript is written differently from the Python the engine was first built for:
+
+* **Refined views of source chains.** `if (!ALLOWED.includes(req.query.name)) return` guards a *field of the request*, which is
+  not a variable that can be sanitised. The guard stores a refined view of the chain (`@o:req.query.name`) in the state,
+  reads of the chain use it, and the join at control-flow merges takes the **intersection** of such views (a view only holds
+  if it holds on every path), the opposite of how taint is joined.
+* **Parameters captured by callbacks.** In `function archive(user) { db.query(sql, (e, rows) => exec("tar " + user)) }` the
+  sink is in a nested function and the attacker value arrives through the *outer* function's parameter. Captured
+  parameters are now `OUTER` facts in the nested function; sinks they reach are recorded in `Summary.outer_sinks` and
+  applied by the enclosing function to its own parameters, so a caller that passes tainted data reaches them.
+
+**Limits.** The front end is not a JavaScript semantics: no `this` binding beyond constructor functions and methods, no
+prototype chains beyond `F.prototype.m = fn`, no `eval`-built code, no getters/setters, no `async` ordering (an `await` is
+transparent), no module bundling or path aliases beyond relative imports, no JSX component data flow beyond the values written
+into elements (`dangerouslySetInnerHTML`). Frameworks that are not recognised (Hapi, Sails, Next.js API routes, serverless
+`(event, context)` handlers) produce no entry points, so only their pattern findings appear. Vulnerability classes without a
+rule (XPath and LDAP injection, prototype pollution, ReDoS from a static regex) are not found. Browser sources are the URL
+(`location.*`, `document.referrer`, `URLSearchParams` built from it) and `localStorage`; values from `fetch` responses are not
+treated as attacker input (stored XSS is out of scope for the whole tool).

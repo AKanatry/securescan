@@ -66,7 +66,7 @@ Use it for security reviews of libraries and internal tools, where "caller must 
 ```yaml
 exclude: ["tests/**", "**/migrations/**", "docs/**"]
 exclude_dirs: [vendor]            # added to the built-in list (.git, venv, node_modules, __pycache__, ...)
-exclude_tests: false              # skip test_*.py, *_test.py, tests/**, conftest.py
+exclude_tests: false              # skip test_*.py, *_test.py, *.test.js, *.spec.ts, tests/**, conftest.py
 disable_rules: [SS033, weak-hash] # ids or names
 min_severity: low                 # info | low | medium | high | critical
 min_confidence: low               # low | medium | high
@@ -88,6 +88,13 @@ os.system(cmd)            # securescan: ignore            everything on this lin
 os.system(cmd)            # nosec                         Bandit-compatible
 # securescan: ignore[command-injection]
 os.system(cmd)            # a comment on its own line applies to the next code line
+```
+
+JavaScript and TypeScript use the same forms with `//` or `/* */` comments:
+
+```js
+exec(cmd);                // securescan: ignore[SS002]
+exec(cmd);                /* nosec */
 ```
 
 Baselines accept *existing* findings so only new ones fail the build:

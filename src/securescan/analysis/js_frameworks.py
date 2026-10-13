@@ -1,0 +1,177 @@
+"""Route-handler detection for JavaScript / TypeScript web frameworks.
+
+Python frameworks announce handlers with decorators; Node frameworks *register* functions: ``app.get("/x", handler)``. After
+every module is indexed this pass finds those registrations, resolves the function arguments (a local function, an
+imported controller method, ``this.method``) and marks them as handlers:
+
+* Express / Fastify / Koa: ``router.get|post|...(path, [middleware...,] handler)``, ``app.use(fn)`` and the
+  ``router.route(path).get(fn)`` chain. The *first* parameter is the request (``req`` / ``request`` / ``ctx``); the
+  response and ``next`` are not attacker input. Calls on HTTP-client modules (``axios.get("/x", cb)``) are not routes.
+* NestJS: methods decorated ``@Get()``, ``@Post()`` ...; the parameters decorated ``@Query()``, ``@Body()``, ``@Param()``,
+  ``@Headers()`` ... are the attacker input.
+
+Authentication is reported as *evidence* only (a middleware whose name says so), never as proof that a route is public.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from typing import TYPE_CHECKING, Any
+
+from securescan.analysis.scope import FuncInfo, HandlerInfo, ModuleInfo, _chain
+
+if TYPE_CHECKING:
+    from securescan.analysis.project import Project
+
+HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch", "head", "options", "all"})
+# modules whose ``.get(url, callback)`` / ``.post(...)`` *make* requests: these are not route registrations
+CLIENT_MODULES = frozenset({"axios", "http", "https", "got", "request", "superagent", "node_fetch", "needle", "undici", "ky",
+                           "supertest", "chai_http"})
+# the framework a module belongs to decides the types given to the request / response parameters
+REQUEST_TYPES: dict[str, tuple[str, str | None]] = {
+    "express": ("express.Request", "express.Response"),
+    "fastify": ("fastify.FastifyRequest", "fastify.FastifyReply"),
+    "koa": ("koa.Context", None),
+}
+_FRAMEWORK_IMPORTS = (("fastify", "fastify"), ("koa", "koa"), ("koa_router", "koa"), ("express", "express"),
+                      ("restify", "express"), ("polka", "express"), ("connect", "express"))
+_AUTH_HINTS = ("auth", "passport", "jwt", "login", "session", "guard", "protect", "verifytoken", "requireuser", "ensure",
+               "isloggedin", "checktoken", "bearer")
+_NEST_PARAMS = frozenset({"Query", "Body", "Param", "Headers", "Req", "Request", "Cookies", "Ip", "UploadedFile",
+                          "UploadedFiles", "Session", "HostParam"})
+_PATH_PARAM = re.compile(r":(\w+)")
+
+
+def framework_kind(module: ModuleInfo) -> str:
+    for needle, kind in _FRAMEWORK_IMPORTS:
+        if any(m == needle or m.startswith(needle + ".") for m in module.imported_modules):
+            return kind
+    return "express"
+
+
+def _receiver_kind(project: Project, fn: FuncInfo, receiver: ast.expr, default: str) -> str:
+    """The framework of the object routes are registered on: a module may mix several (``Fastify(...)``, ``new Router()``)."""
+    base: ast.expr = receiver
+    while isinstance(base, ast.Attribute | ast.Call):
+        base = base.value if isinstance(base, ast.Attribute) else base.func
+    if not isinstance(base, ast.Name):
+        return default
+    qualifier = project.qualifier(fn)
+    bound = qualifier.single_binding(base.id)
+    origin = qualifier.qualify(bound.func if isinstance(bound, ast.Call) else bound) if bound is not None else \
+        qualifier.qualify(base)
+    for needle, kind in _FRAMEWORK_IMPORTS:
+        if origin == needle or origin.startswith(needle + "."):
+            return kind
+    return default
+
+
+def _name_of(node: ast.expr) -> str:
+    target = node.func if isinstance(node, ast.Call) else node
+    chain = _chain(target)
+    return ".".join(chain) if chain else ""
+
+
+def _function_args(call: ast.Call, only_after_path: bool) -> list[ast.expr]:
+    args: list[ast.expr] = []
+    items = call.args[1:] if only_after_path else call.args
+    for a in items:
+        if isinstance(a, ast.List | ast.Tuple):
+            args.extend(a.elts)
+        else:
+            args.append(a)
+    return args
+
+
+def mark_js_handlers(project: Project) -> None:
+    for module in project.modules.values():
+        if module.language != "javascript":
+            continue
+        kind = framework_kind(module)
+        for fn in module.all_funcs:
+            _mark_nest(project, fn)
+            for node in fn.nodes:
+                if type(node) is ast.Call and isinstance(node.func, ast.Attribute) \
+                        and (node.func.attr in HTTP_METHODS or node.func.attr == "use"):
+                    _registration(project, module, fn, node, _receiver_kind(project, fn, node.func.value, kind))
+
+
+def _registration(project: Project, module: ModuleInfo, fn: FuncInfo, call: ast.Call, kind: str) -> None:
+    func = call.func
+    assert isinstance(func, ast.Attribute)
+    receiver = func.value
+    qualified = project.qualifier(fn).qualify(receiver)
+    if qualified.split(".")[0] in CLIENT_MODULES:
+        return
+    path: str | None = None
+    if isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Attribute) and receiver.func.attr == "route" \
+            and receiver.args and isinstance(receiver.args[0], ast.Constant) and isinstance(receiver.args[0].value, str):
+        path = receiver.args[0].value  # router.route("/x").get(handler)
+        candidates = _function_args(call, only_after_path=False)
+    elif func.attr == "use":
+        first = call.args[0] if call.args else None
+        has_path = isinstance(first, ast.Constant) and isinstance(first.value, str)
+        path = first.value if has_path else None  # type: ignore[union-attr]
+        candidates = _function_args(call, only_after_path=has_path)
+    else:
+        if len(call.args) < 2:
+            return  # ``app.get("setting")`` is a lookup, not a route
+        first = call.args[0]
+        path = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+        candidates = _function_args(call, only_after_path=True)
+    methods = ["ANY"] if func.attr in {"all", "use"} else [func.attr.upper()]
+    auth = ""
+    for arg in candidates:
+        resolved = project.resolve_call(arg, fn)
+        callee = resolved.callee if resolved is not None else None
+        if callee is None:
+            hint = _name_of(arg).lower()
+            if hint and not auth and any(h in hint for h in _AUTH_HINTS):
+                auth = f"middleware {_name_of(arg)}"
+            continue
+        if callee.is_module_body or callee.handler is not None:
+            continue
+        params = [p for p in callee.params if p.name != callee.self_name and p.kind == "pos"]
+        if not params:
+            continue
+        index = params[0].index
+        if params[0].name in {"err", "error"} and len(params) >= 2:
+            index = params[1].index  # (err, req, res, next): an Express error handler
+        callee.handler = HandlerInfo(
+            kind=kind, path_params={m: None for m in _PATH_PARAM.findall(path or "")}, route=path or None,
+            methods=methods, auth=auth, request_params=(index,))
+
+
+def _mark_nest(project: Project, fn: FuncInfo) -> None:
+    """NestJS controllers: ``@Get(":id") find(@Param("id") id, @Query() q)``."""
+    if fn.handler is not None or fn.cls is None or fn.node is None:
+        return
+    verb = next((d.rsplit(".", 1)[-1].lower() for d in fn.decorators if d.startswith("nestjs.common.")
+                 and d.rsplit(".", 1)[-1].lower() in HTTP_METHODS), None)
+    if verb is None:
+        return
+    indexes = tuple(p.index for p in fn.params if p.annotation and p.annotation.split(".")[-1] in _NEST_PARAMS
+                    and p.annotation.startswith("nestjs.common."))
+    path = ""
+    for dec in fn.node.decorator_list:
+        if isinstance(dec, ast.Call) and dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+            path = dec.args[0].value
+    fn.handler = HandlerInfo(kind="nestjs", route=("/" + path.lstrip("/")) if path else None, methods=[verb.upper()],
+                             path_params={m: None for m in _PATH_PARAM.findall(path)}, request_params=indexes or (-1,))
+
+
+def request_types(fn: FuncInfo) -> dict[str, str]:
+    """Types of the request / response parameters of a JS route handler (``req`` -> ``express.Request``)."""
+    h: Any = fn.handler
+    out: dict[str, str] = {}
+    if h is None or h.kind not in REQUEST_TYPES or not h.request_params:
+        return out
+    req_type, res_type = REQUEST_TYPES[h.kind]
+    by_index = {p.index: p for p in fn.params}
+    first = h.request_params[0]
+    if first in by_index:
+        out[by_index[first].name] = req_type
+    if res_type and first + 1 in by_index:
+        out[by_index[first + 1].name] = res_type
+    return out

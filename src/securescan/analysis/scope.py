@@ -75,6 +75,9 @@ class HandlerInfo:
     # False when the only evidence is a ``Request`` parameter: such a function may be a route, a dependency or a plain
     # helper, so only the request object is a source and its other parameters are not assumed to be HTTP input
     certain: bool = True
+    # JavaScript routes: indexes of the parameters that carry attacker input (the request object, ``@Query()`` ...); empty
+    # for Python, where every parameter of a decorated route is input
+    request_params: tuple[int, ...] = ()
 
 
 @dataclass(slots=True, eq=False)
@@ -151,6 +154,8 @@ class ModuleInfo:
     const_values: dict[str, ast.expr] = field(default_factory=dict)  # names assigned exactly once at top level
     key_counts: dict[str, int] = field(default_factory=dict)  # disambiguates redefined functions
     module_func: FuncInfo | None = None
+    language: str = "python"  # python | javascript (TypeScript is lowered to the same form)
+    default_export: str | None = None  # JavaScript: the name ``module.exports = Name`` / ``export default Name`` exposes
     _framework_cache: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def line_text(self, lineno: int) -> str:
@@ -493,7 +498,7 @@ class _Collector:
 
     def __init__(self, module: ModuleInfo, spec: TaintSpec) -> None:
         self.m = module
-        self.spec = spec
+        self.spec = spec.for_language(module.language)
 
     def run(self) -> None:
         self.walk(self.m.tree.body, None, None)

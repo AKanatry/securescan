@@ -3,7 +3,7 @@ import { aggregateTrend } from "./trend";
 import { basename, compact, dirname, duration, plural, relativeTime, titleCase } from "./format";
 import { emptyCounts, gradeClass, totalOf, worstSeverity } from "./severity";
 import { axisLabel, niceTicks } from "@/components/charts/utils";
-import { highlight } from "@/components/code/highlight";
+import { highlight, languageOf } from "@/components/code/highlight";
 
 describe("format", () => {
   it("formats relative time", () => {
@@ -80,6 +80,32 @@ describe("chart axis math", () => {
     expect(axisLabel(500)).toBe("500");
     expect(axisLabel(2000)).toBe("2K");
     expect(axisLabel(3_000_000)).toBe("3M");
+  });
+});
+
+describe("javascript tokenizer", () => {
+  const kinds = (src: string) => highlight(src, "javascript")[0]!.filter((t) => t.cls).map((t) => `${t.cls}:${t.text.trim()}`);
+  it("tokenises keywords, strings, numbers and // comments", () => {
+    expect(kinds("const x = require('fs'); // note")).toEqual(["kw:const", "bi:require", "str:'fs'", "com:// note"]);
+    expect(kinds("function run(a) { return 42 }")).toEqual(["kw:function", "fn:run", "kw:return", "num:42"]);
+  });
+  it("treats # as an ordinary character", () => {
+    expect(highlight("a#b", "javascript")[0]!.some((t) => t.cls === "com")).toBe(false);
+  });
+  it("tracks template literals and block comments across lines", () => {
+    const lines = highlight("const s = `a\n${b}\nc` + 1;\n/* x\ny */ z();", "javascript");
+    expect(lines[1]![0]!.cls).toBe("str");
+    expect(lines[2]!.map((t) => t.cls)).toContain("num");
+    expect(lines[3]![0]!.cls).toBe("com");
+    expect(lines[4]!.map((t) => t.cls)).toContain("com");
+  });
+  it("is lossless and picks the language from the file name", () => {
+    const src = "export default async (req, res) => { res.send(`<p>${req.query.n}</p>`); };\n// done";
+    expect(highlight(src, "javascript").map((l) => l.map((t) => t.text).join("")).join("\n")).toBe(src);
+    expect(languageOf("src/app.ts")).toBe("javascript");
+    expect(languageOf("a/b.mjs")).toBe("javascript");
+    expect(languageOf("a/b.py")).toBe("python");
+    expect(languageOf(undefined)).toBe("python");
   });
 });
 

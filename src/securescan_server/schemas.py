@@ -8,6 +8,8 @@ from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from securescan.frontends import is_js_file
+
 T = TypeVar("T")
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 
@@ -144,8 +146,8 @@ class SnippetIn(BaseModel):
     @classmethod
     def _fn(cls, v: str) -> str:
         v = v.replace("\\", "/").strip("/")
-        if ".." in v.split("/") or not v.endswith(".py"):
-            raise ValueError("filename must be a relative .py path")
+        if ".." in v.split("/") or not (v.endswith(".py") or is_js_file(v)):
+            raise ValueError("filename must be a relative .py, .js or .ts path")
         return v
 
 

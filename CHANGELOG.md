@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **JavaScript and TypeScript.** `.js .jsx .mjs .cjs .ts .tsx` are analysed with the same engine: a tree-sitter front end
+  (`securescan/frontends/`) lowers them into the AST the analysis already understands, so CFGs, guards, summaries and reports are
+  shared. Route handlers are found by registration (Express, Fastify, Koa; NestJS decorators), including controllers exported
+  from other files, constructor-function "classes" (`function Handler(db) { this.show = ... }`, `Handler.prototype.m`), default
+  exports and typed parameters. A new rule file (`javascript_taint.yml`) covers SQL/NoSQL (`$where`), command and code injection
+  (`eval`, `vm`, `setTimeout(string)`, `mathjs`), path traversal, SSRF, XSS (response sinks, `innerHTML`, jQuery, `document.write`),
+  open redirect, SSTI, deserialization and XXE (`noent`); pattern rules gained JavaScript forms (weak hash/cipher, `Math.random`
+  for tokens, TLS verification off, `jwt.verify` accepting `none`, insecure cookies); `// securescan: ignore[...]` and
+  `/* nosec */` suppress. Guards understand `/^re$/.test`, `includes`/`has`/`indexOf` allow-lists, `path.resolve` +
+  `startsWith`, `charAt(0) === "/"`, `new URL(x).hostname` allow-lists and ternaries. See `docs/analysis.md` §11 and
+  `docs/evaluation.md` §7 (held-out first run P 0.86 / R 0.62; three real Node apps reviewed by hand)
+- Engine, shared by both languages: a guard on a field read straight from a source (`req.query.x`) now refines that field
+  (views joined by intersection at control-flow merges); a sink in a callback that captures a parameter of its enclosing
+  function becomes a sink of that function (`Summary.outer_sinks`); types of variables captured from an enclosing function are
+  resolved; rule sets are per language (`TaintSpec.for_language`) - a Python function called `fetch` was briefly an SSRF sink.
+  Python benchmarks (112/0/0, held-out 61/0/4) and the standard-library scan (47 findings, same time) are unchanged
+- Secrets: `credentials: "include"` (the fetch option), two-word option values (`"same-origin"`) and capitalised labels
+  (`secret: "Secrets"`) are no longer hard-coded credentials; the JS cookie check no longer skips cookies without options
+- Dependencies: `tree-sitter>=0.25,<0.26`, `tree-sitter-javascript`, `tree-sitter-typescript` (0.26.0 crashed the interpreter
+  while walking a tree on Windows/CPython 3.14). Upload and Git scans, the playground and the code viewer accept and highlight
+  JavaScript/TypeScript; `benchmarks/run_benchmark.py --lang python|javascript`
 - Scale-out: scans can run in separate `securescan-worker` processes (`SECURESCAN_SCAN_EXECUTOR=external`) while any number of
   API replicas only enqueue. The database is the queue: workers claim a scan with one conditional update, keep it with a
   heartbeat lease, a reaper requeues the scans of dead workers (bounded attempts), results are written only by the current

@@ -21,6 +21,7 @@ from securescan.detectors.patterns import detect_patterns
 from securescan.detectors.secrets import detect_secrets
 from securescan.detectors.templates import detect_template_patterns
 from securescan.findings import hits_to_findings, postprocess, unresolved_param_findings
+from securescan.frontends import FrontendError, default_export, is_js_file, js_module_name, parse_js
 from securescan.model import Confidence, Diagnostic, Finding, ScanResult, ScanStats, Severity
 from securescan.rules.catalog import RULES, RULES_BY_NAME
 from securescan.rules.spec import TaintSpec, load_spec
@@ -28,6 +29,7 @@ from securescan.suppress import (
     Suppressions,
     is_suppressed,
     load_baseline,
+    parse_comment_suppressions,
     parse_suppressions,
     parse_template_suppressions,
 )
@@ -83,7 +85,7 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
 
 
 def _wanted(name: str) -> bool:
-    return name.endswith(".py") or is_template_name(name) or looks_like_spec_file(name)
+    return name.endswith(".py") or is_js_file(name) or is_template_name(name) or looks_like_spec_file(name)
 
 
 def module_name_for(rel: str) -> tuple[str, bool]:
@@ -162,6 +164,27 @@ class Scanner:
                     project.templates.add(info)
                     suppressions[rel] = parse_template_suppressions(src)
                     stats.templates_scanned += 1
+                continue
+            if is_js_file(rel):
+                try:
+                    js_tree = parse_js(rel, src)
+                except FrontendError as exc:
+                    diags.append(Diagnostic(rel, "warning", f"{exc} (skipped)"))
+                    stats.files_skipped += 1
+                    continue
+                name, is_init = js_module_name(rel)
+                if name in used_names:
+                    name = f"{name}@{len(used_names)}"
+                used_names.add(name)
+                m = ModuleInfo(name=name, path=rel, tree=js_tree, lines=src.splitlines(), is_package_init=is_init,
+                               language="javascript")
+                m.default_export = default_export(js_tree)
+                collect_module(m, self.spec)
+                project.add_module(m)
+                modules.append(m)
+                suppressions[rel] = parse_comment_suppressions(src)
+                stats.files_scanned += 1
+                stats.lines_of_code += len(m.lines)
                 continue
             if looks_like_spec_file(rel) and not rel.endswith(".py"):
                 doc = parse_spec(src)

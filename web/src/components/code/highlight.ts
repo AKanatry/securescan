@@ -1,4 +1,11 @@
-/** A tiny, dependency-free Python tokenizer for display purposes (not a parser). */
+/** A tiny, dependency-free Python / JavaScript tokenizer for display purposes (not a parser). */
+
+export type Language = "python" | "javascript";
+
+/** The language to highlight a file as, from its name. */
+export function languageOf(path?: string): Language {
+  return path && /\.[cm]?[jt]sx?$/i.test(path) ? "javascript" : "python";
+}
 
 export type TokenClass = "kw" | "str" | "num" | "com" | "fn" | "bi" | "deco" | "";
 export interface Token {
@@ -17,14 +24,32 @@ const BUILTINS = new Set(
   ).split(" "),
 );
 
+const JS_KEYWORDS = new Set(
+  (
+    "async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield null undefined true false interface type enum implements namespace readonly private public protected abstract declare as"
+  ).split(" "),
+);
+const JS_BUILTINS = new Set(
+  (
+    "console require module exports process window document JSON Math Promise Array Object String Number Boolean Date RegExp Map Set Error fetch setTimeout setInterval eval Buffer"
+  ).split(" "),
+);
+const JS_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*/;
+const JS_STRING = /^["']/;
+
 const NUMBER = /^(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?j?)/;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*/;
 const STRING_PREFIX = /^(?:[rRuUbBfF]{1,2})?(?:"""|'''|"|')/;
 
-export function highlight(source: string): Token[][] {
+export function highlight(source: string, language: Language = "python"): Token[][] {
   const lines = source.split("\n");
   const out: Token[][] = [];
-  let triple: '"""' | "'''" | null = null;
+  const js = language === "javascript";
+  const keywords = js ? JS_KEYWORDS : KEYWORDS;
+  const builtins = js ? JS_BUILTINS : BUILTINS;
+  const identifier = js ? JS_IDENT : IDENT;
+  // text that continues on the next line: a triple-quoted string (Python), a template literal or a block comment (JS)
+  let triple: '"""' | "'''" | "`" | "*/" | null = null;
 
   for (const line of lines) {
     const tokens: Token[] = [];
@@ -37,14 +62,16 @@ export function highlight(source: string): Token[][] {
     };
 
     if (triple) {
-      const end = line.indexOf(triple);
+      const cls: TokenClass = triple === "*/" ? "com" : "str";
+      let end = line.indexOf(triple);
+      while (triple === "`" && end > 0 && line[end - 1] === "\\") end = line.indexOf(triple, end + 1);
       if (end < 0) {
-        push(line, "str");
+        push(line, cls);
         out.push(tokens);
         continue;
       }
-      push(line.slice(0, end + 3), "str");
-      i = end + 3;
+      push(line.slice(0, end + triple.length), cls);
+      i = end + triple.length;
       triple = null;
     }
 
@@ -52,11 +79,35 @@ export function highlight(source: string): Token[][] {
     while (i < line.length) {
       const rest = line.slice(i);
       const ch = rest[0]!;
-      if (ch === "#") {
+      if (js ? rest.startsWith("//") : ch === "#") {
         push(rest, "com");
         break;
       }
-      const sp = STRING_PREFIX.exec(rest);
+      if (js && rest.startsWith("/*")) {
+        const end = rest.indexOf("*/", 2);
+        if (end < 0) {
+          push(rest, "com");
+          triple = "*/";
+          break;
+        }
+        push(rest.slice(0, end + 2), "com");
+        i += end + 2;
+        continue;
+      }
+      if (js && ch === "`") {
+        let j = 1;
+        while (j < rest.length && rest[j] !== "`") j += rest[j] === "\\" ? 2 : 1;
+        if (j >= rest.length) {
+          push(rest, "str");
+          triple = "`";
+          break;
+        }
+        push(rest.slice(0, j + 1), "str");
+        i += j + 1;
+        prevWord = "";
+        continue;
+      }
+      const sp = (js ? JS_STRING : STRING_PREFIX).exec(rest);
       if (sp) {
         const quote = sp[0].replace(/^[A-Za-z]+/, "");
         const bodyStart = sp[0].length;
@@ -92,13 +143,13 @@ export function highlight(source: string): Token[][] {
         i += num[0].length;
         continue;
       }
-      const id = IDENT.exec(rest);
+      const id = identifier.exec(rest);
       if (id) {
         const w = id[0];
         const after = rest[w.length];
-        if (KEYWORDS.has(w)) push(w, "kw");
-        else if (prevWord === "def" || prevWord === "class") push(w, "fn");
-        else if (BUILTINS.has(w) && after !== ":") push(w, "bi");
+        if (keywords.has(w)) push(w, "kw");
+        else if (prevWord === "def" || prevWord === "class" || (js && prevWord === "function")) push(w, "fn");
+        else if (builtins.has(w) && after !== ":") push(w, "bi");
         else if (after === "(") push(w, "fn");
         else push(w, "");
         prevWord = w;

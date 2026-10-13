@@ -119,6 +119,12 @@ class TaintSpec:
     neutral_methods: frozenset[str] = frozenset()
     query_builder_methods: frozenset[str] = frozenset()
     handlers: HandlerSpec = field(default_factory=HandlerSpec)
+    languages: dict[str, TaintSpec] = field(default_factory=dict)  # specs of the other languages, by module language
+
+    def for_language(self, language: str) -> TaintSpec:
+        """The rules that apply to modules of ``language``: names such as ``fetch`` or ``filter`` mean different
+        things in Python and JavaScript, so the two sets are kept apart."""
+        return self.languages.get(language, self)
 
     def merge(self, raw: dict[str, Any]) -> None:
         for s in raw.get("sources", []) or []:
@@ -166,19 +172,30 @@ class TaintSpec:
                 hs.request_annotations[fw] = hs.request_annotations.get(fw, frozenset()) | frozenset(names)
 
 
+BUILTIN_SPECS = {"python": "python_taint.yml", "javascript": "javascript_taint.yml"}
+
+
 @lru_cache(maxsize=1)
-def _builtin_raw() -> dict[str, Any]:
-    text = resources.files("securescan.rules").joinpath("data/python_taint.yml").read_text(encoding="utf-8")
-    data = yaml.safe_load(text)
-    if not isinstance(data, dict):
-        raise SpecError("python_taint.yml must contain a mapping")
-    return data
+def _builtin_raws() -> dict[str, dict[str, Any]]:
+    out = {}
+    for language, name in BUILTIN_SPECS.items():
+        data = yaml.safe_load(resources.files("securescan.rules").joinpath(f"data/{name}").read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise SpecError(f"{name} must contain a mapping")
+        out[language] = data
+    return out
 
 
 def load_spec(extra_files: tuple[str, ...] | list[str] = ()) -> TaintSpec:
     """Build a fresh TaintSpec: built-in rules plus optional user-supplied YAML files."""
+    raws = _builtin_raws()
     spec = TaintSpec()
-    spec.merge(_builtin_raw())
+    spec.merge(raws["python"])
+    for language, raw in raws.items():
+        if language != "python":
+            other = TaintSpec()
+            other.merge(raw)
+            spec.languages[language] = other
     for path in extra_files:
         try:
             data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -186,5 +203,6 @@ def load_spec(extra_files: tuple[str, ...] | list[str] = ()) -> TaintSpec:
             raise SpecError(f"cannot load custom rules {path}: {exc}") from exc
         if not isinstance(data, dict):
             raise SpecError(f"custom rules {path} must contain a mapping")
-        spec.merge(data)
+        for each in (spec, *spec.languages.values()):  # custom rules use qualified names: they apply to every language
+            each.merge(data)
     return spec

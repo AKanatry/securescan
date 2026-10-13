@@ -3,10 +3,12 @@
 How good is SecureScan? This page reports measurements with their limitations. Every number can be reproduced:
 
 ```bash
-python benchmarks/run_benchmark.py --bandit --details                          # tuned corpus
-python benchmarks/run_benchmark.py --corpus benchmarks/holdout --bandit --details   # held-out set
-python benchmarks/run_benchmark.py --corpus benchmarks/holdout --audit              # audit mode
-python benchmarks/check_thresholds.py                                           # the CI quality gate
+python benchmarks/run_benchmark.py --lang python --bandit --details                          # tuned corpus
+python benchmarks/run_benchmark.py --corpus benchmarks/holdout --lang python --bandit --details   # held-out set
+python benchmarks/run_benchmark.py --corpus benchmarks/holdout --lang python --audit              # audit mode
+python benchmarks/run_benchmark.py --lang javascript --details                                    # JavaScript/TypeScript, tuned corpus
+python benchmarks/run_benchmark.py --corpus benchmarks/holdout --lang javascript --details        # JavaScript/TypeScript, held-out
+python benchmarks/check_thresholds.py                                           # the CI quality gate (both languages)
 ```
 
 Raw outputs are committed in [`docs/results/`](results/).
@@ -145,15 +147,69 @@ long receiving a tree as parsing it. The detectors need the whole project index 
 
 | Layer | Count | Notes |
 |---|--:|---|
-| Engine + server (pytest) | 313 | unit, integration, regression, property-style, migrations, real-socket server test; ~89 % line coverage |
-| Web unit/component (Vitest) | 37 | tokenizer, trend math, API client refresh logic, chart accessibility, modal focus trap |
-| End-to-end (Playwright) | 8 | full workflow through the real stack, keyboard navigation, command palette |
+| Engine + server (pytest) | 850 | unit, integration, regression, property-style, migrations, real-socket server test, JavaScript front end |
+| Web unit/component (Vitest) | 87 | tokenizer, trend math, API client refresh logic, chart accessibility, modal focus trap |
+| End-to-end (Playwright) | 10 | full workflow through the real stack, keyboard navigation, command palette |
 | Accessibility (axe-core) | 9 views × 2 themes | WCAG 2.1 A/AA in dark and light themes, all finding tabs |
 
 Bugs these suites caught that would otherwise have shipped: a commit/response ordering race (project created, next
 request `404`), a CSP violation by an inline script, list settings that could not be parsed from environment variables,
 insufficient colour contrast in several design tokens and syntax colours (found by the axe audit), and a duplicate-function-name collision that silently dropped
 an analysis.
+
+### 7. JavaScript and TypeScript
+
+The JavaScript/TypeScript front end ([analysis.md §11](analysis.md#11-javascript-and-typescript-frontends-analysisjs_frameworkspy)) was measured
+the same way as the Python engine: a tuned corpus, a held-out set written afterwards in other styles, and real applications
+checked by hand. Run them with `--lang javascript`; the Python numbers above are produced with `--lang python`, and the engine
+change left both unchanged (Python corpus 112/0/0, held-out 61/0/4, standard library 47 findings).
+
+| Set | Labeled lines | First run (untuned) | After modelling the gaps it showed |
+|---|--:|---|---|
+| Tuned corpus `benchmarks/corpus/js` (Express, TypeScript services, NestJS, cross-file controllers, crypto/config) | 61 | 48 lines: TP 42 / FP 4 / FN 6 (P 0.91, R 0.88); the 13 crypto/config lines: TP 12 / FN 1 | 61 / 0 / 0 |
+| **Held-out `benchmarks/holdout/js`** (a CommonJS blog, Fastify + Koa in ES modules, a layered TypeScript Express app, browser code) | 29 → 27⁶ | **TP 18 / FP 3 / FN 11 (P 0.86, R 0.62, F1 0.72)** | 27 / 0 / 0 |
+
+Read the second row as the honest estimate: **on code written in styles the engine had not been tuned on, the JavaScript
+front end found about 6 in 10 labeled flaws at 0.86 precision**, which is clearly below the Python held-out first run (0.91 /
+0.76) because the corpus and the framework models were younger. The 27 / 0 / 0 afterwards only says the gaps it exposed
+are closed; it is not a second blind measurement. What the first run revealed, and the fix (all by modelling, none by
+special-casing a test):
+
+| Gap | Fix |
+|---|---|
+| a Fastify handler whose parameter is named `request` never received taint (a Django-era rule treated a parameter called `request` as "the request object") | the rule applies to Python only; regression test |
+| no sinks for Fastify `reply.send/redirect`, Koa `ctx.redirect/ctx.body =`; a module using both frameworks took the type of the first import | sinks added; the framework is decided per receiver (`Fastify()` vs `new Router()`) |
+| TypeScript parameter types were dropped, so `db: Pool` and `service: AccountService` were untyped; types of variables captured from an enclosing function were not resolved | annotations are kept as names and resolved through imports; free variables take the type of the enclosing scope |
+| `spawn("sh", ["-c", cmd])` and `{shell: true}` | a sink condition for shell wrappers |
+| `URLSearchParams.get`, jQuery `.html()`/`.append()` | propagator methods; a jQuery type with its chaining methods |
+| three guard idioms: `s.charAt(0) === "/" && s.charAt(1) !== "/"`, `list.indexOf(x) >= 0 ? x : fallback` (a ternary branch ignored its condition), `allowed.has(new URL(u).hostname)` | modelled in `guards.py` and `ev_ifexp` |
+
+⁶ Two labels were withdrawn after the run, and both were my mistakes, not engine behaviour: `yaml.load` of *js-yaml 4* is safe
+(only v3 was dangerous), and `insertAdjacentHTML(u.bio)` with `u` taken from a `fetch()` response is stored XSS, which the
+tool does not claim to find. I would rather say so than let a withdrawn label flatter the recall.
+
+**Real applications** (cloned to `benchmarks/external/`, hand-reviewed; there is no per-line ground truth):
+
+| Application | First scan | After the fixes it motivated | Misses (known from the project's own guide / by reading the code) |
+|---|---|---|---|
+| `snoopysecurity/dvws-node` (Express, 3.4k LOC) | 10 findings outside tests, all correct (SQLi ×2, command injection, path traversal, deserialization, open redirect, XML injection reported as XSS, a default password, bind-all); 7 more are fixtures in test files | **26** outside tests: + JWT accepting `none` ×13 (an options object built elsewhere), XXE ×2 (`noent: true`), NoSQL `$where` | XPath and LDAP injection, SSRF through the XML-RPC dispatcher, prototype pollution, CSRF/CORS/rate-limit issues (no rules) |
+| `OWASP/NodeGoat` (Express, constructor-function style, 3.8k LOC) | 10 findings: the open redirect, 6 default credentials, 2 environment-driven flows (`exec`, `require`), 1 test fixture | **15**: + `eval(req.body.*)` ×3, `$where` injection, SSRF in `research.js` | ReDoS through a static regex (`/([0-9]+)+\#/` tested against input), XSS in the Swig templates, the `marked` Markdown flows |
+| `appsecco/dvna` (Express + Sequelize, 0.8k LOC) | 6 findings, all correct (SQLi, command injection, open redirect, deserialization, XXE, session secret) | **7**: + `mathjs.eval` code injection | XSS in the EJS templates, IDOR, CSRF |
+
+NodeGoat is the instructive one. Written in the pre-2015 style (`function Handler(db) { this.show = ... }`, `new Handler(db)`,
+`module.exports = Handler`), it produced almost nothing on the first scan because the engine saw no handlers: the three
+`eval` calls, the `$where` injection and the SSRF - NodeGoat's headline flaws - were all invisible. Supporting constructor
+functions and prototype methods (as classes), default exports, and sinks reached through a parameter captured by a callback
+brought them in. Because I fixed what these three applications showed, they are **no longer a blind test**; their value is the
+list of what real code does that a corpus written by one person does not. The precision claim they support is modest: of
+the findings outside test code, none was false except two environment-driven flows in NodeGoat that I would call
+low-impact rather than wrong (local trust, one level lower in severity as for Python).
+
+Throughput is lower than for Python (3.4–3.8k LOC in 0.7–1.2 s, ≈ 3–5k LOC/s; the Python standard library runs at ≈ 12k LOC/s)
+because the lowering adds a pass and callback-heavy code produces many small functions. Minified bundles and `.d.ts` files
+are skipped. The project's own React/TypeScript front end (58 files, 7.5k LOC) scans in 2.8 s with no internal errors and
+only test-fixture secrets; a tree-sitter 0.26.0 crash that this run of real code exposed (access violation while walking a
+tree on Windows/CPython 3.14) is the reason `pyproject.toml` pins `tree-sitter>=0.25,<0.26`.
 
 ## Threats to validity
 
@@ -165,11 +221,16 @@ an analysis.
   Semgrep (taint mode) would be more informative; neither runs natively in the development environment.
 * **Intentionally vulnerable apps are not representative** of production code, where the main problem is false positives
   at scale.
-* **Python only**; framework coverage follows what is modelled in `python_taint.yml`.
+* **Framework coverage follows what is modelled** in `python_taint.yml` and `javascript_taint.yml`. The JavaScript held-out set
+  is small (27 lines in four files), was written after the front end, and the three real Node applications were used to
+  improve it, so the JavaScript numbers carry less weight than the Python ones. There is no baseline tool for JavaScript in
+  this evaluation (Bandit does not read it; ESLint security plugins and Semgrep were not run).
 
 ## Planned evaluation work
 
 1. Scan a set of popular open-source Python projects and have an independent reviewer triage a random sample (precision
    at scale).
 2. Compare with Semgrep/CodeQL on the same corpora in CI.
-3. Mutation testing of the guard and sanitizer logic.
+3. Mutation testing of the guard and sanitizer logic (done by hand for the JavaScript guards and closure forwarding: 14 deliberate
+   breakages, all caught after two missing tests were added).
+4. A blind JavaScript set: real applications scanned *before* the engine is changed for them, reviewed by a second person.

@@ -37,6 +37,7 @@ _KEY_ARG = {
     "hmac.new": 0, "hmac.digest": 0, "jwt.encode": 1, "jwt.decode": 1, "cryptography.fernet.Fernet": 0,
     "Crypto.Cipher.AES.new": 0, "Cryptodome.Cipher.AES.new": 0, "itsdangerous.URLSafeSerializer": 0,
     "itsdangerous.URLSafeTimedSerializer": 0, "itsdangerous.TimedSerializer": 0,
+    "jsonwebtoken.sign": 1, "jsonwebtoken.verify": 1,
 }
 _JINJA_ENVIRONMENTS = frozenset({
     "jinja2.Environment", "jinja2.environment.Environment", "jinja2.sandbox.SandboxedEnvironment",
@@ -149,6 +150,9 @@ class PatternDetector:
             elif isinstance(esc, ast.Constant) and not esc.value:
                 self.finding("jinja-autoescape-disabled", call, "Jinja2 Environment created with autoescape disabled",
                              confidence=Confidence.HIGH)
+
+        if self.fn is not None and self.fn.module.language == "javascript":
+            self.check_js_call(call, q, kws)
 
         # weak ciphers / ECB
         if q in _WEAK_CIPHER_CALLS or q in _WEAK_CIPHER_ATTRS:
@@ -277,6 +281,73 @@ class PatternDetector:
                              confidence=Confidence.MEDIUM)
         # insecure random in sensitive call context is handled in assign / return checks
 
+    # ---------------------------------------------------------------- JavaScript / TypeScript
+    def check_js_call(self, call: ast.Call, q: str, kws: dict[str, ast.expr]) -> None:
+        assert self.fn is not None
+        first = call.args[0] if call.args else None
+        text = first.value.lower() if isinstance(first, ast.Constant) and isinstance(first.value, str) else ""
+        if q == "crypto.createHash" and text in _WEAK_HASHES | {"ripemd160", "md5-sha1"}:
+            ctx_text = ast.unparse(call)[:200] + " " + self.fn.name
+            pw = bool(_PASSWORD_CTX.search(ctx_text))
+            self.finding("weak-hash", call,
+                         f"{text.upper()} is cryptographically broken" + (" and is being used on credential-like data" if pw else ""),
+                         confidence=Confidence.HIGH if pw else Confidence.MEDIUM,
+                         severity=Severity.HIGH if pw else Severity.MEDIUM)
+        if q in {"crypto.createCipher", "crypto.createDecipher"}:
+            self.finding("weak-cipher", call, f"`{q.split('.')[-1]}` is deprecated: no IV, a weak key derivation")
+        if q in {"crypto.createCipheriv", "crypto.createDecipheriv"} and (
+                "ecb" in text or text.startswith(("des", "rc4", "bf-", "rc2", "idea"))):
+            self.finding("weak-cipher", call, f"`{text}` is a broken or obsolete cipher mode")
+        # TLS verification switched off in an options object (https.request, axios, tls.connect, new https.Agent ...)
+        for options in [*call.args, *kws.values()]:
+            if isinstance(options, ast.Dict):
+                for k, val in zip(options.keys, options.values, strict=True):
+                    if isinstance(k, ast.Constant) and k.value in {"rejectUnauthorized", "strictSSL"} \
+                            and isinstance(val, ast.Constant) and val.value is False:
+                        self.finding("tls-verification-disabled", call, f"`{k.value}: false` disables certificate validation")
+        # XML parsers that expand external entities (libxmljs: ``parseXml(xml, {noent: true})``)
+        if q.endswith((".parseXml", ".parseXmlString")) and q.split(".")[0] in {"libxmljs", "libxmljs2"}:
+            for options in [*call.args[1:], *kws.values()]:
+                options = self._const_value(options)
+                if isinstance(options, ast.Dict) and any(
+                        isinstance(k, ast.Constant) and k.value == "noent" and self._truthy(val)
+                        for k, val in zip(options.keys, options.values, strict=True)):
+                    self.finding("xxe", call, "XML is parsed with entity substitution enabled (`noent: true`), which "
+                                              "resolves external entities")
+        # JWT
+        if q == "jsonwebtoken.verify":
+            for options in call.args[2:3]:
+                options = self._const_value(options)
+                if isinstance(options, ast.Dict):
+                    for k, val in zip(options.keys, options.values, strict=True):
+                        if isinstance(k, ast.Constant) and k.value == "algorithms" and isinstance(val, ast.List) and any(
+                                isinstance(e, ast.Constant) and str(e.value).lower() == "none" for e in val.elts):
+                            self.finding("jwt-verification-disabled", call, "jwt.verify accepts unsigned tokens (algorithm none)")
+        # Express cookies
+        if q == "express.Response.cookie":
+            cookie_opts: ast.expr | None = call.args[2] if len(call.args) > 2 else None
+            flags: dict[str, bool] = {}
+            if isinstance(cookie_opts, ast.Dict):
+                for k, val in zip(cookie_opts.keys, cookie_opts.values, strict=True):
+                    if isinstance(k, ast.Constant) and k.value in {"httpOnly", "secure"}:
+                        flags[str(k.value)] = self._truthy(val)
+            elif cookie_opts is not None:
+                return  # built elsewhere: cannot tell
+            missing = [name for name in ("secure", "httpOnly") if not flags.get(name)]
+            if missing:
+                self.finding("insecure-cookie", call, f"Cookie set without {' / '.join(missing)}", confidence=Confidence.MEDIUM)
+
+    def _const_value(self, node: ast.expr) -> ast.expr:
+        """An options object passed by name: follow a module-level constant to its literal."""
+        if isinstance(node, ast.Name) and self.fn is not None:
+            local = self._resolve_single_assignment(node)
+            if local is not node:
+                return local
+            value = self.fn.module.const_values.get(node.id)
+            if value is not None:
+                return value
+        return node
+
     def _debug_true(self, kws: dict[str, ast.expr]) -> bool:
         d = kws.get("debug")
         return isinstance(d, ast.Constant) and d.value is True
@@ -390,6 +461,8 @@ class PatternDetector:
             self.finding("tls-verification-disabled", node, "check_hostname disabled")
         if name == "verify_mode" and isinstance(value, ast.Attribute) and value.attr == "CERT_NONE":
             self.finding("tls-verification-disabled", node, "verify_mode = CERT_NONE")
+        if name == "NODE_TLS_REJECT_UNAUTHORIZED" and v in {"0", 0}:
+            self.finding("tls-verification-disabled", node, "NODE_TLS_REJECT_UNAUTHORIZED=0 disables certificate validation")
         if name == "_create_default_https_context":
             self.finding("tls-verification-disabled", node, "Default HTTPS context replaced")
         # insecure randomness feeding a sensitive name
@@ -397,13 +470,17 @@ class PatternDetector:
             for call in ast.walk(value):
                 if isinstance(call, ast.Call) and self._is_random_call(call):
                     self.finding("insecure-random", call,
-                                 f"`random.{getattr(call.func, 'attr', '')}` used to generate `{name}`")
+                                 f"`{self._random_name(call)}` used to generate `{name}`")
                     break
+
+    def _random_name(self, call: ast.Call) -> str:
+        func = call.func
+        return f"{self.qual(func.value)}.{func.attr}" if isinstance(func, ast.Attribute) else "random"
 
     def _is_random_call(self, call: ast.Call) -> bool:
         if not isinstance(call.func, ast.Attribute) or call.func.attr not in _RANDOM_FUNCS:
             return False
-        return self.qual(call.func.value) == "random"
+        return self.qual(call.func.value) in {"random", "Math"}
 
     def _django_settings_like(self) -> bool:
         assert self.fn is not None
@@ -433,7 +510,7 @@ class PatternDetector:
                 for call in ast.walk(n.value):
                     if isinstance(call, ast.Call) and self._is_random_call(call):
                         self.finding("insecure-random", call,
-                                     f"`random.{getattr(call.func, 'attr', '')}` used inside `{fn.name}()`",
+                                     f"`{self._random_name(call)}` used inside `{fn.name}()`",
                                      confidence=Confidence.MEDIUM)
                         return
 

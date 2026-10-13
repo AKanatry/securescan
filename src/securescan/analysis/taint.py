@@ -27,6 +27,7 @@ from securescan.analysis.lattice import (
     EMPTY,
     OPAQUE,
     PARAM,
+    REFINED,
     State,
     Taint,
     TaintSet,
@@ -66,6 +67,8 @@ def has_fixed_origin(node: ast.expr | None) -> bool:
     """True for URLs like ``"https://api.example.com/" + x``: only the path can be influenced."""
     return node is not None and bool(_ORIGIN_RE.match(_leading_text(node)))
 MAX_VISITS_PER_FUNCTION = 12
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"})
+_SHELL_FLAGS = frozenset({"-c", "-lc", "/c", "/k", "-command", "-encodedcommand"})
 
 
 @dataclass(slots=True)
@@ -91,19 +94,21 @@ class ParamSink:
     snippet: str
     confidence: str
     trace: tuple[TraceStep, ...]  # path inside the function; last step is the sink
+    owner: str | None = None  # set for a parameter of an enclosing function (reached through a closure)
 
     @property
     def key(self) -> tuple:
-        return (self.param, self.vuln, self.location.file, self.location.line, self.location.col)
+        return (self.owner, self.param, self.vuln, self.location.file, self.location.line, self.location.col)
 
 
 @dataclass(slots=True)
 class Summary:
     ret: TaintSet = field(default_factory=dict)
     param_sinks: dict[tuple, ParamSink] = field(default_factory=dict)
+    outer_sinks: dict[tuple, ParamSink] = field(default_factory=dict)  # sinks fed by a parameter of an enclosing function
 
     def signature(self) -> tuple:
-        return (frozenset(self.ret), frozenset(self.param_sinks))
+        return (frozenset(self.ret), frozenset(self.param_sinks), frozenset(self.outer_sinks))
 
 
 @dataclass(slots=True)
@@ -154,7 +159,7 @@ class FunctionAnalyzer:
         self.ctx = ctx
         self.fn = fn
         self.m = fn.module
-        self.spec = ctx.spec
+        self.spec = ctx.spec.for_language(self.m.language)
         self.project = ctx.project
         self.q = ctx.project.qualifier(fn)
         self.guard_ctx = GuardContext(self.q.qualify, self.m, _single_assignments(fn))
@@ -162,11 +167,16 @@ class FunctionAnalyzer:
         self.ret: TaintSet = {}
         self.hits: list[Hit] = []
         self.param_sinks: dict[tuple, ParamSink] = {}
+        self.outer_sinks: dict[tuple, ParamSink] = {}
         self.field_writes: dict[tuple[str, str], TaintSet] = {}
         self.global_decl: set[str] = {n for node in fn.nodes if isinstance(node, ast.Global) for n in node.names}
         self.global_writes: dict[str, TaintSet] = {}
         self.closure_acc: dict[str, TaintSet] = {}
+        self.reporting_children = bool(fn.children)
         self._edge_cache: dict[int, list] = {}
+        self._ifexp_cache: dict[tuple[int, bool], list] = {}
+        self._chain_exprs: dict[str, ast.expr] = {}
+        self.has_refined = False
         self._synthetic: dict[int, ast.Call] = {}
         self._dispatch: dict[type, Callable[[Any, State], TaintSet]] = {
             ast.Name: self.ev_name, ast.Attribute: self.ev_attribute, ast.Subscript: self.ev_subscript,
@@ -251,9 +261,35 @@ class FunctionAnalyzer:
                 if b.id == cfg.exit.id or not b.succ:
                     state_join_into(merged, in_states.get(b.id, {}))
             final_state = merged
-        summary = Summary(self.ret, self.param_sinks)
+        if self.reporting_children and self.fn.params and not self.fn.is_module_body:
+            self.forward_closure_sinks(in_states, cfg)
+        summary = Summary(self.ret, self.param_sinks, self.outer_sinks)
         return FunctionResult(summary, self.hits, self.field_writes, final_state, self.global_writes,
                               self.closure_acc)
+
+    def forward_closure_sinks(self, in_states, cfg) -> None:
+        """Sinks that nested functions reach through this function's parameters become sinks of this function.
+
+        A callback defined here (``db.query(sql, (err, rows) => exec(userId))``) runs with the parameters of the
+        enclosing function; so a caller that passes attacker data for ``userId`` reaches the sink inside it.
+        """
+        entry = in_states.get(cfg.entry.id, {})
+        by_index = {p.index: p.name for p in self.fn.params}
+        for child in self.fn.children.values():
+            self.ctx.callers[child.key].add(self.fn.key)  # re-analyse this function when the nested one's summary changes
+            summ = self.ctx.summaries.get(child.key)
+            if summ is None:
+                continue
+            for ps in summ.outer_sinks.values():
+                if ps.owner != self.fn.key:
+                    if ps.key not in self.outer_sinks:  # deeper nesting: pass it up to the function that owns the parameter
+                        self.outer_sinks[ps.key] = ps
+                    continue
+                for fact in entry.get(by_index.get(ps.param, ""), EMPTY).values():
+                    if fact.is_sanitized_for(ps.vuln):
+                        continue
+                    self.record(fact.extend_many(ps.trace[:-1]), ps.vuln, ps.sink_name, ps.location, ps.snippet,
+                                ps.confidence, ps.trace[-1])
 
     def initial_state(self) -> State:
         st: State = {}
@@ -274,10 +310,12 @@ class FunctionAnalyzer:
     def handler_param_taint(self, p, h) -> Taint | None:
         ann = p.annotation
         hs = self.spec.handlers
+        if h.request_params and p.index not in h.request_params:
+            return None  # JavaScript routes: only the request object (or the decorated parameters) is attacker input
         for anns in hs.request_annotations.values():
             if ann in anns:
                 return None  # request object: its *attributes* are the sources
-        if p.name == "request" and self.q.var_types.get("request"):
+        if p.name == "request" and self.q.var_types.get("request") and not h.request_params:
             return None
         sanitized: frozenset[str] = frozenset()
         conv = h.path_params.get(p.name)
@@ -299,12 +337,27 @@ class FunctionAnalyzer:
         if effects is None:
             effects = guard_effects(edge.test, edge.polarity, self.guard_ctx)
             self._edge_cache[key] = effects
+        return self.apply_effects(effects, state)
+
+    def apply_effects(self, effects: list, state: State) -> State:
         if not effects:
             return state
         out: State | None = None
         for var, classes, requires, trusted in effects:
             if trusted and not all(self.is_trusted(expr, state) for expr in trusted):
                 continue
+            if "." in var and var not in state:
+                # a chain read straight from a source (`req.query.name`): keep a refined view of it
+                cur = self.ev(self._chain_expr(var), out if out is not None else state)
+                if cur:
+                    if requires is not None:
+                        ns = ts_from([t.sanitize(classes) if requires in t.sanitized else t for t in cur.values()])
+                    else:
+                        ns = ts_sanitize(cur, classes)
+                    if out is None:
+                        out = dict(state)
+                    out[REFINED + var] = ns
+                    self.has_refined = True
             prefix = var + "."
             for k in state:
                 if k == var or k.startswith(prefix):
@@ -318,6 +371,16 @@ class FunctionAnalyzer:
                             out = dict(state)
                         out[k] = ns
         return out if out is not None else state
+
+    def _chain_expr(self, key: str) -> ast.expr:
+        expr = self._chain_exprs.get(key)
+        if expr is None:
+            parts = key.split(".")  # built by hand: a JavaScript name such as `$el` is not parseable Python
+            expr = ast.Name(id=parts[0], ctx=ast.Load())
+            for attr in parts[1:]:
+                expr = ast.Attribute(value=expr, attr=attr, ctx=ast.Load())
+            self._chain_exprs[key] = expr
+        return expr
 
     def is_trusted(self, expr: ast.expr, state: State) -> bool:
         """``expr`` is a plain variable path that carries no attacker-controlled data in ``state``.
@@ -411,6 +474,8 @@ class FunctionAnalyzer:
                 st[key] = ts_union(st[key], new) if weak and key in st else new
             elif not weak:
                 st.pop(key, None)
+            if not weak:
+                st.pop(REFINED + key, None)
             self.publish_field(target, ts, node)
         elif isinstance(target, ast.Subscript):
             self.ev(target.slice, st)
@@ -429,19 +494,18 @@ class FunctionAnalyzer:
 
     def note_binding(self, name: str, ts: TaintSet) -> None:
         """Record real taint bound to ``name`` for nested functions (closures) and `global` writes."""
-        if not self.reporting:
+        if not self.reporting or not ts:
             return
+        if self.reporting_children:  # only nested functions read what is captured
+            self.closure_acc[name] = ts_union(self.closure_acc.get(name, EMPTY), ts)
         real = {k: t for k, t in ts.items() if not t.symbolic}
-        if not real:
-            return
-        self.closure_acc[name] = ts_union(self.closure_acc.get(name, EMPTY), real)
-        if name in self.global_decl:
+        if real and name in self.global_decl:
             self.global_writes[name] = ts_union(self.global_writes.get(name, EMPTY), real)
 
     @staticmethod
     def kill_fields(st: State, name: str) -> None:
         prefix = name + "."
-        stale = [k for k in st if k.startswith(prefix)]
+        stale = [k for k in st if k.startswith(prefix) or k.startswith(REFINED + prefix)]
         for k in stale:
             del st[k]
 
@@ -487,7 +551,10 @@ class FunctionAnalyzer:
         while parent is not None:  # a free variable of a nested function: captured from the enclosing scope
             if name in parent.local_names:
                 self.ctx.closure_readers[parent.key].add(self.fn.key)
-                return self.ctx.closure_state.get(parent.key, {}).get(name, EMPTY)
+                captured = self.ctx.closure_state.get(parent.key, {}).get(name, EMPTY)
+                if any(t.origin == PARAM for t in captured.values()):  # the parent's parameters, as this function sees them
+                    captured = ts_from([t.outer_of(parent.key) for t in captured.values()])
+                return captured
             parent = parent.parent
         out = EMPTY
         imp = self.m.imports.get(name)
@@ -509,6 +576,11 @@ class FunctionAnalyzer:
         return out
 
     def ev_attribute(self, node: ast.Attribute, st: State) -> TaintSet:
+        if self.has_refined:
+            key = self.q.chain_key(node)
+            refined = st.get(REFINED + key) if key else None
+            if refined is not None:
+                return refined
         q = self.q.qualify(node)
         out = EMPTY
         if not q.startswith(UNKNOWN):
@@ -547,7 +619,14 @@ class FunctionAnalyzer:
 
     def ev_ifexp(self, node: ast.IfExp, st: State) -> TaintSet:
         self.ev(node.test, st)
-        return ts_union(self.ev(node.body, st), self.ev(node.orelse, st))
+        branches = []
+        for polarity, branch in ((True, node.body), (False, node.orelse)):  # each side sees what the condition proves
+            key = (id(node), polarity)
+            effects = self._ifexp_cache.get(key)
+            if effects is None:
+                effects = self._ifexp_cache[key] = guard_effects(node.test, polarity, self.guard_ctx)
+            branches.append(self.ev(branch, self.apply_effects(effects, st)))
+        return ts_union(branches[0], branches[1])
 
     def ev_compare(self, node: ast.Compare, st: State) -> TaintSet:
         self.ev(node.left, st)
@@ -590,7 +669,7 @@ class FunctionAnalyzer:
     def ev_call(self, node: ast.Call, st: State) -> TaintSet:
         result = self.ev_plain_call(node, st)
         expanded = self.project.expand_call(node, self.fn)
-        invocation = callback_invocation(expanded, self.q.qualify(expanded.func))
+        invocation = callback_invocation(expanded, self.q.qualify(expanded.func), self.m.language == "javascript")
         if invocation is None:
             return result
         return ts_union(result, self.ev_callback(expanded, *invocation, st))
@@ -920,6 +999,23 @@ class FunctionAnalyzer:
                 return True
             name = self.q.qualify(loader)
             return name.split(".")[-1] not in {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
+        if cond == "not_container":  # res.send({...}) / res.send([...]) sends JSON, not HTML
+            first = node.args[0] if node.args else None
+            return not isinstance(first, ast.Dict | ast.List | ast.Tuple)
+        if cond == "shell_wrapper":  # spawn("sh", ["-c", cmd]) / spawn(cmd, args, {shell: true})
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str) \
+                    and first.value.rsplit("/", 1)[-1].lower() in _SHELLS and len(node.args) > 1:
+                flags = node.args[1]
+                if isinstance(flags, ast.List) and flags.elts and isinstance(flags.elts[0], ast.Constant) \
+                        and str(flags.elts[0].value).lower() in _SHELL_FLAGS:
+                    return True
+            for arg in node.args[1:]:
+                if isinstance(arg, ast.Dict) and any(
+                        isinstance(k, ast.Constant) and k.value == "shell" and not (
+                            isinstance(v, ast.Constant) and not v.value) for k, v in zip(arg.keys, arg.values, strict=True)):
+                    return True
+            return False
         if cond == "allow_pickle":
             v = kws.get("allow_pickle")
             return isinstance(v, ast.Constant) and bool(v.value)
@@ -929,10 +1025,11 @@ class FunctionAnalyzer:
                sink_step: TraceStep) -> None:
         if fact.symbolic:
             ps = ParamSink(fact.param_index, vuln, _short(sink_name), loc, snippet, conf,
-                           fact.trace + (sink_step,))
-            cur = self.param_sinks.get(ps.key)
+                           fact.trace + (sink_step,), fact.owner)
+            bucket = self.outer_sinks if fact.owner is not None else self.param_sinks
+            cur = bucket.get(ps.key)
             if cur is None or len(ps.trace) < len(cur.trace):
-                self.param_sinks[ps.key] = ps
+                bucket[ps.key] = ps
         else:
             self.hits.append(Hit(vuln, _short(sink_name), loc, snippet, conf, fact, sink_step, self.fn.key))
 

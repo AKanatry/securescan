@@ -38,9 +38,10 @@ AI) lives on top of the engine's `ScanResult`.
 | `analysis/guards.py` | Recognition of validation guards in branch conditions |
 | `analysis/taint.py` | Intraprocedural solver, expression/call transfer functions, summaries, global worklist |
 | `analysis/openapi.py` | Entry points discovered from OpenAPI/connexion specs |
+| `frontends/` | JavaScript/TypeScript: tree-sitter parse + lowering into the engine's AST (`js_lower.py`); `analysis/js_frameworks.py` finds Express/Fastify/Koa/NestJS handlers by registration |
 | `detectors/patterns.py` | AST pattern rules (weak crypto, TLS, debug, cookies, ...) |
 | `detectors/secrets.py` | Hard-coded credentials, provider tokens, private keys (values are masked) |
-| `rules/` | Rule catalogue (`catalog.py`) and the declarative taint model (`data/python_taint.yml`, loader in `spec.py`) |
+| `rules/` | Rule catalogue (`catalog.py`) and the declarative taint models (`data/python_taint.yml`, `data/javascript_taint.yml`, loader in `spec.py`) |
 | `findings.py` | Hits → findings (grouping, severity/confidence, traces), de-duplication and overlap resolution |
 | `report/` | Text, JSON and SARIF 2.1.0 (with code flows) writers |
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
+from securescan.analysis.js_frameworks import mark_js_handlers, request_types
 from securescan.analysis.scope import (
     ClassInfo,
     FuncInfo,
@@ -65,6 +66,7 @@ class Project:
     def __init__(self, spec: TaintSpec) -> None:
         self.spec = spec
         self.templates = TemplateIndex()
+        self._known_types: dict[int, frozenset[str]] = {}
         self._expanded: dict[int, tuple[ast.Call, ast.Call]] = {}
         self._resolving: set[tuple[str, str]] = set()
         self.modules: dict[str, ModuleInfo] = {}
@@ -84,6 +86,7 @@ class Project:
             for i in range(len(parts)):
                 self._suffix.setdefault(".".join(parts[i:]), []).append(m)
         self._mark_handler_classes()
+        mark_js_handlers(self)
 
     def all_functions(self) -> list[FuncInfo]:
         return [fn for m in self.modules.values() for fn in m.all_funcs]
@@ -133,6 +136,9 @@ class Project:
     def _lookup(self, q: str, depth: int) -> FuncInfo | ClassInfo | None:
         if depth > 4 or not q or q.startswith(UNKNOWN):
             return None
+        whole = self._module_for(q)
+        if whole is not None and whole.default_export:  # `require("./handler")` is the class the module exports
+            return self.lookup_qualified(f"{whole.name}.{whole.default_export}", depth + 1)
         parts = q.split(".")
         for i in range(len(parts) - 1, 0, -1):
             m = self._module_for(".".join(parts[:i]))
@@ -188,6 +194,12 @@ class Project:
             q = Qualifier(self, fn)
             self._qualifiers[fn.key] = q
         return q
+
+    def known_types(self, spec: TaintSpec) -> frozenset[str]:
+        cached = self._known_types.get(id(spec))
+        if cached is None:
+            cached = self._known_types[id(spec)] = frozenset(spec.types.values())
+        return cached
 
     def module_types(self, module: ModuleInfo) -> dict[str, str]:
         cached = self._module_types.get(module.name)
@@ -385,7 +397,7 @@ class Qualifier:
         self.p = project
         self.fn = fn
         self.m = fn.module
-        self.spec = project.spec
+        self.spec = project.spec.for_language(self.m.language)
         self.var_types: dict[str, str] = {}
         self._conflicts: set[str] = set()
         self._bindings: tuple[dict[str, int], dict[str, ast.expr]] | None = None
@@ -415,15 +427,19 @@ class Qualifier:
                         self.var_types[p.name] = ann
                         break
                 else:
-                    target = self.p.lookup_qualified(ann)
+                    target = self.p.lookup_qualified(ann) or self.m.classes.get(ann)  # `ann` may be a class of this module
                     if isinstance(target, ClassInfo):
                         self.var_types[p.name] = "@" + target.key
+                    elif ann in self.p.known_types(self.spec):  # a library class named by the annotation (`db: Pool`)
+                        self.var_types[p.name] = ann
                 if p.name in self.var_types:
                     continue
             if p.name == "request" and p.index <= 1 and (is_django or is_drf):
                 self.var_types[p.name] = _DRF_REQUEST if (is_drf and not is_django) else _DJANGO_REQUEST
         if fn.cls is not None and fn.self_name:
             self.var_types[fn.self_name] = "@" + fn.cls.key
+        if fn.handler is not None and fn.handler.request_params:
+            self.var_types.update(request_types(fn))  # Express: req -> express.Request, res -> express.Response
 
     def _scan_assignments(self) -> None:
         assigns = [n for n in self.fn.nodes if type(n) in _BINDING_NODES]
@@ -499,6 +515,12 @@ class Qualifier:
                 return t
             if node.id in self._conflicts:
                 return None
+            if node.id not in self.fn.local_names:  # a variable of an enclosing function (`service` in a route handler)
+                scope = self.fn.parent
+                while scope is not None:
+                    if node.id in scope.local_names:
+                        return self.p.qualifier(scope).type_of(node)
+                    scope = scope.parent
             if not self._is_local(node.id):
                 mt = self.p.module_types(self.m).get(node.id)
                 if mt:

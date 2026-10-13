@@ -138,6 +138,14 @@ def test_playground_scan(client, user_token):
                        json={"source": "x", "filename": "../evil.py"}).status_code == 422
 
 
+def test_playground_scans_javascript(client, user_token):
+    js = "const { exec } = require('child_process');\nrequire('express')().get('/a', (req, res) => exec(req.query.c));\n"
+    r = client.post("/api/playground/scan", headers=auth(user_token), json={"source": js, "filename": "app.js"})
+    assert r.status_code == 200 and [f["rule_id"] for f in r.json()["findings"]] == ["SS002"]
+    assert client.post("/api/playground/scan", headers=auth(user_token),
+                       json={"source": "x", "filename": "notes.txt"}).status_code == 422
+
+
 def test_project_settings_are_validated(client, user_token):
     h = auth(user_token)
     bad = client.post("/api/projects", headers=h, json={"name": "p1", "settings": {"custom_rules": ["/etc/passwd"]}})

@@ -89,6 +89,10 @@ def _looks_secret_value(v: str) -> tuple[bool, Confidence]:
         return False, Confidence.LOW
     if re.fullmatch(r"[a-z_]+(\.[a-z_]+)+", s):  # dotted identifier / config path
         return False, Confidence.LOW
+    if re.fullmatch(r"[A-Z][a-z]+", s):  # a capitalised word is a label ("Secrets"), not a password
+        return False, Confidence.LOW
+    if re.fullmatch(r"[a-z]+-[a-z]+", s):  # a two-word option value such as "same-origin" or "no-cache"
+        return False, Confidence.LOW
     ent = entropy(s)
     mixed = sum(bool(re.search(p, s)) for p in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9]")) >= 2
     if len(s) >= 12 and ent >= 3.2 and mixed:
@@ -188,6 +192,8 @@ class SecretScanner:
         ok, conf = _looks_secret_value(value.value)
         if not ok:
             return
+        if name.lower().endswith(("credentials", "credential")) and re.fullmatch(r"[a-z]+", value.value):
+            return  # `credentials: "include"` is the fetch API's option, not a password
         line = cast("int", getattr(at, "lineno", 0) or getattr(value, "lineno", 1))
         self.finding("hardcoded-secret", module, line, getattr(value, "col_offset", 0),
                      f"Hard-coded value assigned to `{name}`", value.value, conf)

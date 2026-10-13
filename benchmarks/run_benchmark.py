@@ -26,18 +26,21 @@ sys.path.insert(0, str(ROOT.parent / "src"))
 from securescan import Config, Scanner  # noqa: E402
 from securescan.rules.catalog import RULES  # noqa: E402
 
-LABELED_SUFFIXES = {".py", ".html", ".htm", ".jinja", ".jinja2", ".j2"}  # templates are labeled with {# VULN: SS006 #}
-ANNOTATION = re.compile(r"#\s*(VULN|AUDIT):\s*((?:SS\d+[\s,]*)+)")
+PY_SUFFIXES = {".py", ".html", ".htm", ".jinja", ".jinja2", ".j2"}  # templates: {# VULN: SS006 #}
+JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}  # JavaScript/TypeScript: // VULN: SS006
+LABELED_SUFFIXES = PY_SUFFIXES | JS_SUFFIXES
+LANGUAGES = {"all": LABELED_SUFFIXES, "python": PY_SUFFIXES, "javascript": JS_SUFFIXES}
+ANNOTATION = re.compile(r"(?:#|//)\s*(VULN|AUDIT):\s*((?:SS\d+[\s,]*)+)")
 # CWEs that different tools use for the same weakness (Bandit tags MD5 as CWE-327, SecureScan as CWE-328 ...)
 CWE_EQUIV = {328: {327, 328, 916}, 327: {327, 328}, 798: {259, 321, 798}, 321: {321, 798}, 78: {78, 77}}
 Key = tuple[str, int, str]
 
 
-def load_truth(corpus: Path, audit: bool) -> tuple[set[Key], set[Key]]:
+def load_truth(corpus: Path, audit: bool, suffixes: set[str] = LABELED_SUFFIXES) -> tuple[set[Key], set[Key]]:
     """Return (required, optional). ``# AUDIT:`` lines are required only in audit mode, optional otherwise."""
     required: set[Key] = set()
     optional: set[Key] = set()
-    for path in sorted(p for p in corpus.rglob("*") if p.suffix in LABELED_SUFFIXES):
+    for path in sorted(p for p in corpus.rglob("*") if p.suffix in suffixes):
         rel = path.relative_to(corpus).as_posix()
         for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             m = ANNOTATION.search(line)
@@ -48,16 +51,17 @@ def load_truth(corpus: Path, audit: bool) -> tuple[set[Key], set[Key]]:
     return required, optional
 
 
-def run_securescan(corpus: Path, audit: bool) -> tuple[set[Key], dict]:
+def run_securescan(corpus: Path, audit: bool, suffixes: set[str] = LABELED_SUFFIXES) -> tuple[set[Key], dict]:
     t = time.perf_counter()
-    result = Scanner(Config(audit=audit)).scan_paths([corpus])
+    skipped = sorted(LABELED_SUFFIXES - suffixes)  # the other language's files stay out of this measurement
+    result = Scanner(Config(audit=audit, exclude=[f"**/*{ext}" for ext in skipped])).scan_paths([corpus])
     elapsed = time.perf_counter() - t
     preds = {(f.location.file, f.location.line, f.rule_id) for f in result.findings}
     return preds, {"seconds": round(elapsed, 3), "loc": result.stats.lines_of_code,
                    "diagnostics": [d.to_dict() for d in result.diagnostics]}
 
 
-def run_bandit(corpus: Path, truth: set[Key]) -> tuple[set[Key], dict]:
+def run_bandit(corpus: Path, truth: set[Key]) -> tuple[set[Key], dict]:  # Python only: Bandit does not read JavaScript
     """Map Bandit findings onto SecureScan rules by CWE so both tools are scored identically."""
     cwe_to_rules: dict[int, list[str]] = defaultdict(list)
     for r in RULES.values():
@@ -128,6 +132,7 @@ def fmt_table(name: str, s: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--corpus", default=str(ROOT / "corpus"))
+    ap.add_argument("--lang", choices=sorted(LANGUAGES), default="all", help="score only the files of one language")
     ap.add_argument("--bandit", action="store_true", help="also evaluate Bandit")
     ap.add_argument("--audit", action="store_true", help="run SecureScan in audit mode")
     ap.add_argument("--details", action="store_true", help="print every false positive/negative")
@@ -135,19 +140,21 @@ def main() -> int:
     args = ap.parse_args()
 
     corpus = Path(args.corpus)
-    truth, optional = load_truth(corpus, args.audit)
-    ss_preds, ss_meta = run_securescan(corpus, args.audit)
+    suffixes = LANGUAGES[args.lang]
+    truth, optional = load_truth(corpus, args.audit, suffixes)
+    ss_preds, ss_meta = run_securescan(corpus, args.audit, suffixes)
     ss = score(truth, ss_preds, optional)
     sections = [fmt_table("SecureScan", ss)]
     report = {"truth": len(truth), "securescan": {**ss, "meta": ss_meta}}
     if args.bandit:
-        bd_preds, bd_meta = run_bandit(corpus, truth)
-        bd = score(truth, bd_preds, optional)
+        py_only = {k for k in truth if Path(k[0]).suffix in PY_SUFFIXES}  # Bandit does not read JavaScript
+        bd_preds, bd_meta = run_bandit(corpus, py_only)
+        bd = score(py_only, bd_preds, {k for k in optional if Path(k[0]).suffix in PY_SUFFIXES})
         sections.append(fmt_table("Bandit (matched by CWE)", bd))
         report["bandit"] = {**bd, "meta": bd_meta}
 
     text = "\n\n".join(sections)
-    print(f"corpus: {corpus}  ({len(truth)} labeled vulnerable lines)\n")
+    print(f"corpus: {corpus}  ({len(truth)} labeled vulnerable lines, {args.lang})\n")
     print(text)
     if args.details:
         for name in ("securescan", "bandit"):

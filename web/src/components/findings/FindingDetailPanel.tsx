@@ -175,7 +175,7 @@ function FlowTab({ finding }: { finding: FindingDetail }) {
         {src.isLoading ? (
           <Skeleton h={160} />
         ) : src.data ? (
-          <CodeViewer source={src.data.content} marks={marks} focusLine={step?.location.line} maxHeight={320} ariaLabel={`Source of ${file}`} />
+          <CodeViewer source={src.data.content} marks={marks} focusLine={step?.location.line} maxHeight={320} ariaLabel={`Source of ${file}`} path={file} />
         ) : (
           <div className="alert alert--warn">
             <Lightbulb aria-hidden />
@@ -198,5 +198,5 @@ function CodeTab({ finding }: { finding: FindingDetail }) {
       </EmptyState>
     );
   const marks: LineMark[] = src.data.annotations.map((a) => ({ line: a.line, severity: a.severity, label: a.title }));
-  return <CodeViewer source={src.data.content} marks={marks} focusLine={finding.line} maxHeight={460} ariaLabel={`Source of ${finding.file}`} />;
+  return <CodeViewer source={src.data.content} marks={marks} focusLine={finding.line} maxHeight={460} ariaLabel={`Source of ${finding.file}`} path={finding.file} />;
 }

@@ -16,6 +16,7 @@ from securescan.model import TraceStep
 from securescan.rules.spec import ALL
 
 PARAM = "$param"
+OUTER = "$outer"  # a parameter of an *enclosing* function, seen from a nested function through a closure
 OPAQUE = "@opaque"  # provenance marker: value derived from an I/O or unmodelled library call
 # vulnerability classes about *reflecting the input itself*; data merely derived from I/O does not count
 OPAQUE_BLOCKS = frozenset({"xss", "path-traversal"})
@@ -40,11 +41,22 @@ class Taint:
 
     @property
     def symbolic(self) -> bool:
-        return self.origin == PARAM
+        return self.origin == PARAM or self.origin == OUTER
 
     @property
     def param_index(self) -> int:
-        return self.site[1]
+        return self.site[-1]
+
+    @property
+    def owner(self) -> str | None:
+        """The function whose parameter an ``OUTER`` fact stands for."""
+        return self.site[1] if self.origin == OUTER else None
+
+    def outer_of(self, owner: str) -> Taint:
+        """This fact as a nested function sees it: a parameter of ``owner`` (facts that already are stay as they are)."""
+        if self.origin != PARAM:
+            return self
+        return Taint(OUTER, (OUTER, owner, self.site[1]), self.sanitized, self.trace, self.kind, self.trust)
 
     def is_sanitized_for(self, vuln: str) -> bool:
         s = self.sanitized
@@ -130,12 +142,23 @@ def ts_keys(ts: TaintSet) -> frozenset[FactKey]:
     return frozenset(ts)
 
 
+# State keys that start with this hold the *refined* view of an attribute chain such as ``req.query.name`` after a guard
+# (the chain itself is read from a source, so the guard cannot clear a variable). A refined view only holds if it
+# holds on every path, so unlike taint it is joined by intersection.
+REFINED = "@o:"
+
+
 def state_join_into(dst: State, src: State) -> bool:
     """dst <- dst U src. Returns True when dst grew (monotone accumulation used by the solver)."""
     changed = False
+    for var in [k for k in dst if k.startswith(REFINED) and k not in src]:
+        del dst[var]  # a path without the guard reaches this point: the unrefined, more tainted view applies again
+        changed = True
     for var, ts in src.items():
         cur = dst.get(var)
         if cur is None:
+            if var.startswith(REFINED):
+                continue
             if ts:
                 dst[var] = ts
                 changed = True

@@ -244,6 +244,15 @@ def test_metrics_endpoint_can_be_protected_with_a_token(settings):
         assert c.get("/metrics", headers={"Authorization": "Bearer s3cret-scrape-token"}).status_code == 200
 
 
+def test_javascript_and_typescript_sources_are_extracted(tmp_path):
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(make_zip({"src/app.js": "x", "src/svc.ts": "y", "web/App.tsx": "z", "lib/m.mjs": "w",
+                                  "node_modules/dep/index.js": "skipped", "dist/bundle.js": "skipped", "logo.svg": "no"}))
+    extract_zip(archive, tmp_path / "out", max_files=10, max_total_bytes=10_000)
+    names = sorted(p.relative_to(tmp_path / "out").as_posix() for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert names == ["lib/m.mjs", "src/app.js", "src/svc.ts", "web/App.tsx"]
+
+
 def test_templates_are_extracted_but_other_html_assets_with_bad_names_are_not(tmp_path):
     archive = tmp_path / "a.zip"
     archive.write_bytes(make_zip({"app.py": "x=1", "templates/page.html": "{{ x|safe }}", "static/logo.png": "png"}))

@@ -1,17 +1,18 @@
 # SecureScan
 
-**Static security analysis for Python, with explainable data-flow findings.**
+**Static security analysis for Python, JavaScript and TypeScript, with explainable data-flow findings.**
 
 SecureScan finds injection flaws, unsafe deserialization, weak cryptography, hard-coded secrets and
-misconfigurations in Python code, and shows *exactly how* untrusted data reaches the dangerous call: every
-finding carries the full path from source to sink, across functions and files.
+misconfigurations in Python, JavaScript and TypeScript code (Flask/Django/FastAPI, Express/Fastify/Koa/NestJS, browser
+code), and shows *exactly how* untrusted data reaches the dangerous call: every finding carries the full path from
+source to sink, across functions and files.
 
 |  |  |
 |---|---|
-| **Engine** | Deterministic, dependency-light static analyzer (CFG construction, inter-procedural taint analysis with function summaries, guard/sanitizer modelling, pattern and secret detectors). Usable as a CLI or library. |
+| **Engine** | Deterministic, dependency-light static analyzer for Python and JavaScript/TypeScript (CFG construction, inter-procedural taint analysis with function summaries, guard/sanitizer modelling, pattern and secret detectors). Usable as a CLI or library. |
 | **Platform** | FastAPI backend (auth, projects, background scans from ZIP uploads or a connected Git repository with push webhooks, triage lifecycle, single sign-on (OpenID Connect), alerts to Slack, e-mail or a signed webhook, project teams with viewer/developer/maintainer roles, scale-out with external scan workers and a shared rate limiter, per-owner quotas, SARIF export, Prometheus metrics) and a React/TypeScript UI with a custom design system. |
 | **AI** | Explanations, attack scenarios and fix suggestions on top of the deterministic engine. Every suggested fix is **re-verified by re-running the engine** (the finding must disappear and no new one may appear). Works offline; optionally uses Claude. |
-| **Quality** | Labeled accuracy benchmark with a held-out set and a Bandit baseline, real-world app evaluation, ~350 automated tests (unit, integration, real-server, e2e, WCAG audits). |
+| **Quality** | Labeled accuracy benchmark with a held-out set and a Bandit baseline, real-world app evaluation, ~950 automated tests (unit, integration, real-server, e2e, WCAG audits). |
 
 ![Dashboard](docs/screenshots/dark-dashboard.png)
 
@@ -20,7 +21,7 @@ finding carries the full path from source to sink, across functions and files.
 ### CLI
 
 ```bash
-pip install -e .                      # engine only: depends on PyYAML
+pip install -e .                      # engine only: PyYAML and the tree-sitter grammars
 securescan scan path/to/project       # human-readable report with data-flow traces
 securescan scan . -f sarif -o results.sarif --fail-on high
 securescan rules                      # list the rule catalogue

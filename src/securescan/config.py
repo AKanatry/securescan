@@ -117,6 +117,9 @@ def glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("^" + "".join(out) + "$")
 
 
+_JS_TEST_NAME = re.compile(r"\.(test|spec|stories)\.[cm]?[jt]sx?$", re.I)
+
+
 def is_test_path(rel: str) -> bool:
     parts = rel.split("/")
     name = parts[-1]
@@ -125,4 +128,6 @@ def is_test_path(rel: str) -> bool:
         or name.startswith("test_")
         or name.endswith("_test.py")
         or name == "conftest.py"
+        or any(p in {"__tests__", "__mocks__", "cypress", "e2e"} for p in parts[:-1])
+        or bool(_JS_TEST_NAME.search(name))
     )

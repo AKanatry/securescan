@@ -20,6 +20,7 @@ class Callback:
     kwargs_pos: int | None = None
     kwargs_kw: str | None = None
     passthrough_kw: bool = False  # the call's own keywords are passed to the callable (``submit(f, x, flag=1)``)
+    receiver_arg: bool = False  # the receiver is what the callable is called with (``items.map(fn)``, ``promise.then(fn)``)
 
 
 # by qualified name
@@ -48,6 +49,11 @@ METHODS: dict[str, Callback] = {
 }
 
 
+# JavaScript: array and promise methods call their callback with the receiver's elements / value
+JS_METHODS: dict[str, Callback] = {name: Callback(0, receiver_arg=True) for name in (
+    "map", "forEach", "filter", "find", "findIndex", "some", "every", "flatMap", "reduce", "then", "sort")}
+
+
 def _as_args(expr: ast.expr | None) -> list[ast.expr]:
     if expr is None:
         return []
@@ -67,11 +73,12 @@ def _as_keywords(expr: ast.expr | None) -> list[ast.keyword]:
     return [ast.keyword(arg=None, value=expr)]
 
 
-def callback_invocation(node: ast.Call, qualified: str) -> tuple[ast.expr, list[ast.expr], list[ast.keyword]] | None:
+def callback_invocation(node: ast.Call, qualified: str,
+                        js: bool = False) -> tuple[ast.expr, list[ast.expr], list[ast.keyword]] | None:
     """``(callable, arguments, keywords)`` of the call this API makes, or None when ``node`` is not such an API."""
     spec = FUNCTIONS.get(qualified)
     if spec is None and isinstance(node.func, ast.Attribute):
-        spec = METHODS.get(node.func.attr)
+        spec = (JS_METHODS.get(node.func.attr) if js else None) or METHODS.get(node.func.attr)
     if spec is None:
         return None
     kws = {k.arg: k.value for k in node.keywords if k.arg}
@@ -83,7 +90,9 @@ def callback_invocation(node: ast.Call, qualified: str) -> tuple[ast.expr, list[
         return None
     args: list[ast.expr] = []
     keywords: list[ast.keyword] = []
-    if spec.args_from is not None:
+    if spec.receiver_arg and isinstance(node.func, ast.Attribute):
+        args = [node.func.value]
+    elif spec.args_from is not None:
         args = list(node.args[spec.args_from:])
     elif spec.args_pos is not None:
         args = _as_args(node.args[spec.args_pos] if len(node.args) > spec.args_pos else None)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Severity } from "@/api/types";
-import { highlight } from "./highlight";
+import { highlight, languageOf } from "./highlight";
 
 export interface LineMark {
   line: number;
@@ -22,6 +22,7 @@ export function CodeViewer({
   maxHeight = 520,
   onLineClick,
   ariaLabel = "Source code",
+  path,
 }: {
   source: string;
   marks?: LineMark[];
@@ -30,8 +31,10 @@ export function CodeViewer({
   maxHeight?: number | string;
   onLineClick?: (line: number) => void;
   ariaLabel?: string;
+  /** the file's path, which decides how it is highlighted */
+  path?: string;
 }) {
-  const tokens = useMemo(() => highlight(source), [source]);
+  const tokens = useMemo(() => highlight(source, languageOf(path)), [source, path]);
   const total = tokens.length;
   const [expanded, setExpanded] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
