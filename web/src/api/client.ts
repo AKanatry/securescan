@@ -8,6 +8,7 @@ import type {
   Project,
   ProjectSettings,
   Repository,
+  RepositoryAccess,
   AuthConfig,
   ChannelKind,
   Member,
@@ -181,8 +182,8 @@ export const api = {
     return request<ScanDetail>("POST", `/api/projects/${id}/scans`, { form });
   },
   repository: (id: string) => request<Repository>("GET", `/api/projects/${id}/repository`),
-  connectRepository: (id: string, url: string, branch: string) =>
-    request<Repository>("PUT", `/api/projects/${id}/repository`, { json: { url, branch: branch.trim() || null } }),
+  connectRepository: (id: string, url: string, branch: string, access?: RepositoryAccess) =>
+    request<Repository>("PUT", `/api/projects/${id}/repository`, { json: { url, branch: branch.trim() || null, ...access } }),
   disconnectRepository: (id: string) => request<void>("DELETE", `/api/projects/${id}/repository`),
   rotateWebhookSecret: (id: string) => request<Repository>("POST", `/api/projects/${id}/repository/webhook-secret`),
   scanRepository: (id: string, audit = false) =>

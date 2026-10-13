@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from securescan_server import quota
+from securescan_server import quota, secretbox
 from securescan_server.deps import AppContext, current_user, get_ctx, get_session, project_access
 from securescan_server.gitsource import RepositoryError, validate_branch, validate_repo_url
 from securescan_server.models import Project, Scan, User
@@ -29,7 +29,9 @@ def repository_out(ctx: AppContext, p: Project, secret: str | None = None) -> Re
     base = ctx.settings.public_base_url.rstrip("/")
     path = webhook_path(p)
     return RepositoryOut(configured=True, url=p.repo_url, branch=p.repo_branch, webhook_path=path,
-                         webhook_url=f"{base}{path}" if base else None, webhook_secret=secret)
+                         webhook_url=f"{base}{path}" if base else None, webhook_secret=secret,
+                         has_token=bool(p.repo_token), report_status=p.report_status,
+                         status_fail_on=p.status_fail_on)
 
 
 def queue_git_scan(db: Session, ctx: AppContext, p: Project, *, created_by: str | None, branch: str | None,
@@ -62,6 +64,22 @@ def set_repository(project_id: str, body: RepositoryIn, user: User = Depends(cur
     except RepositoryError as exc:
         raise HTTPException(422, str(exc)) from exc
     p.repo_url, p.repo_branch = url, branch
+    if body.token is not None:  # None: keep what is stored
+        if body.token.strip():
+            if not url.lower().startswith(("https://", "http://")):
+                raise HTTPException(422, "an access token can only be used with an http(s) repository")
+            try:
+                p.repo_token = secretbox.seal(ctx.settings.secret_key, body.token)
+            except secretbox.SecretBoxError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        else:
+            p.repo_token = None
+    if body.report_status is not None:
+        p.report_status = body.report_status
+    if body.status_fail_on is not None:
+        p.status_fail_on = body.status_fail_on
+    if p.report_status and not p.repo_token:
+        raise HTTPException(422, "reporting commit statuses needs an access token with permission to write them")
     secret = None
     if not p.webhook_secret:
         secret = p.webhook_secret = secrets.token_urlsafe(32)
@@ -79,7 +97,8 @@ def get_repository(project_id: str, user: User = Depends(current_user), ctx: App
 def clear_repository(project_id: str, user: User = Depends(current_user),
                      db: Session = Depends(get_session, scope="function")) -> None:
     p = project_access(project_id, user, db, "maintainer")
-    p.repo_url = p.repo_branch = p.webhook_secret = None  # the old secret stops working immediately
+    p.repo_url = p.repo_branch = p.webhook_secret = p.repo_token = None  # the old secret stops working immediately
+    p.report_status = False
 
 
 @router.post("/{project_id}/repository/webhook-secret", response_model=RepositoryOut)

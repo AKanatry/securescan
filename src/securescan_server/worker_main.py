@@ -21,6 +21,7 @@ from securescan_server.config import Settings, get_settings
 from securescan_server.db import Database
 from securescan_server.logging_setup import configure_logging
 from securescan_server.notify import Notifier
+from securescan_server.statuses import StatusReporter
 from securescan_server.worker import ScanExecutor
 
 log = logging.getLogger("securescan.worker")
@@ -111,7 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     settings.sources_dir.mkdir(parents=True, exist_ok=True)
     executor = ScanExecutor(db, settings)
     notifier = Notifier(db, settings)
-    executor.on_finished = notifier.scan_finished
+    reporter = StatusReporter(db, settings)
+
+    def finished(scan_id: str) -> None:
+        notifier.scan_finished(scan_id)
+        reporter.scan_finished(scan_id)
+
+    executor.on_finished = finished
+    executor.on_started = reporter.scan_started
     if settings.worker_metrics_port:
         from prometheus_client import start_http_server
 
@@ -131,7 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         loop.drain(settings.worker_grace_seconds)
         notifier.wait_idle(10)
+        reporter.wait_idle(10)
         notifier.shutdown()
+        reporter.shutdown()
         db.dispose()
     log.info("worker %s stopped after %d scan(s)", executor.worker_id, loop.completed)
     return 0

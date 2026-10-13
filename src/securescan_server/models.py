@@ -75,6 +75,9 @@ class Project(Base):
     repo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     repo_branch: Mapped[str | None] = mapped_column(String(100), nullable=True)  # None: the remote's default branch
     webhook_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)  # shared with the Git host
+    repo_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # access token for private repositories (sealed)
+    report_status: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # post commit statuses
+    status_fail_on: Mapped[str] = mapped_column(String(10), default="high", server_default="high")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     owner: Mapped[User] = relationship(back_populates="projects")

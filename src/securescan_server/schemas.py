@@ -278,12 +278,19 @@ class DashboardOut(BaseModel):
 class RepositoryIn(BaseModel):
     url: str = Field(min_length=1, max_length=500)
     branch: str | None = Field(default=None, max_length=100)  # None: the remote's default branch
+    # write-only: None keeps the stored token, "" removes it, anything else replaces it
+    token: str | None = Field(default=None, max_length=300)
+    report_status: bool | None = None  # None: unchanged
+    status_fail_on: Literal["low", "medium", "high", "critical"] | None = None
 
 
 class RepositoryOut(BaseModel):
     configured: bool
     url: str | None = None
     branch: str | None = None
+    has_token: bool = False  # the token itself is never returned
+    report_status: bool = False
+    status_fail_on: str = "high"
     webhook_path: str | None = None
     webhook_url: str | None = None
     webhook_secret: str | None = None  # returned only when it is created or rotated

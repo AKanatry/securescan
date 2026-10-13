@@ -15,10 +15,16 @@ The remote URL is attacker-influenced (any user who may create a project can set
 
 DNS can change between the check and git's own lookup, so for strict environments use ``git_allowed_hosts`` or an egress
 proxy as well.
+
+Private repositories use an access token. It never appears in the URL, in the command line (visible to every local user in the
+process list) or in a file: it reaches git through ``GIT_CONFIG_COUNT`` environment variables as an ``http.<url>.extraHeader``
+scoped to the validated host, so no other host - including one reached through a redirect, which is refused anyway - sees it.
+Messages that could contain it are scrubbed before they are shown.
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -64,6 +70,27 @@ def validate_repo_url(url: str, settings: Settings) -> str:
                               allowed_hosts=settings.git_allowed_hosts, max_length=_MAX_URL).url
     except UnsafeUrl as exc:
         raise RepositoryError(str(exc)) from None
+
+
+def _auth_env(url: str, token: str) -> dict[str, str]:
+    """Environment variables that make git send ``token`` to ``url``'s host only (Git 2.31+)."""
+    parts = urlsplit(url)
+    if parts.scheme not in {"https", "http"} or not parts.hostname:
+        raise RepositoryError("an access token can only be used with an http(s) repository")
+    user = "oauth2" if "gitlab" in parts.hostname else "x-access-token"  # any user name works for GitHub
+    basic = base64.b64encode(f"{user}:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{parts.scheme}://{parts.netloc}/.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
+
+
+def _scrub(text: str, token: str | None) -> str:
+    if not token:
+        return text
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return text.replace(token, "***").replace(basic, "***")
 
 
 def _git_env(home: Path) -> dict[str, str]:
@@ -114,9 +141,11 @@ def _friendly(stderr: str) -> str:
     if "remote branch" in low and "not found" in low:
         return "the branch was not found in the repository"
     if "not found" in low or "does not exist" in low or "repository not found" in low:
-        return "the repository was not found (or it is private: only public repositories are supported)"
-    if "authentication" in low or "could not read username" in low or "terminal prompts disabled" in low:
-        return "the repository requires authentication (only public repositories are supported)"
+        return "the repository was not found (or it is private: add an access token with read access)"
+    if "authentication" in low or "could not read username" in low or "terminal prompts disabled" in low \
+            or "invalid credentials" in low or "403" in low:
+        return ("the repository requires authentication: add an access token with read access, or check "
+                "that the stored token is valid and has not expired")
     if "could not resolve host" in low:
         return "the repository host cannot be resolved"
     if "redirect" in low:
@@ -152,12 +181,13 @@ def _copy_wanted(clone: Path, dest: Path, max_files: int, max_total_bytes: int) 
                     fout.write(chunk)
             written += 1
     if written == 0:
-        raise RepositoryError("the repository contains no Python files")
+        raise RepositoryError("the repository contains no analysable files")
     return written
 
 
 def fetch_repository(url: str, branch: str | None, dest: Path, settings: Settings, *,
-                     on_proc: Callable[[subprocess.Popen[bytes]], None] | None = None) -> tuple[str, str]:
+                     on_proc: Callable[[subprocess.Popen[bytes]], None] | None = None,
+                     token: str | None = None) -> tuple[str, str]:
     """Clone ``url`` (shallow) and copy its analysable files into ``dest``. Returns ``(commit sha, branch)``."""
     if not settings.git_enabled:
         raise RepositoryError("Git repositories are disabled on this server")
@@ -170,6 +200,8 @@ def fetch_repository(url: str, branch: str | None, dest: Path, settings: Setting
         work = Path(tmp)
         clone = work / "repo"
         env = _git_env(work)
+        if token:
+            env.update(_auth_env(url, token))
         cmd = ["git", *_protocol_args(url, settings),
                "-c", "core.symlinks=false", "-c", "http.followRedirects=false", "-c", "advice.detachedHead=false",
                "clone", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules"]
@@ -178,7 +210,7 @@ def fetch_repository(url: str, branch: str | None, dest: Path, settings: Setting
         cmd += ["--", url, str(clone)]
         code, text = _run(cmd, env, timeout, on_proc)
         if code != 0:
-            raise RepositoryError(_friendly(text))
+            raise RepositoryError(_scrub(_friendly(text), token))
         git_dir = clone / ".git"
         _, sha = _run(["git", f"--git-dir={git_dir}", "rev-parse", "HEAD"], env, 30, None)
         _, head = _run(["git", f"--git-dir={git_dir}", "rev-parse", "--abbrev-ref", "HEAD"], env, 30, None)

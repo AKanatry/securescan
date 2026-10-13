@@ -116,6 +116,52 @@ describe("RepositoryCard", () => {
   });
 });
 
+describe("RepositoryCard access settings", () => {
+  it("sends a token typed while connecting, and clears the field afterwards", async () => {
+    mocks.repository.mockResolvedValueOnce(none).mockResolvedValue(connected);
+    mocks.connectRepository.mockResolvedValue({ ...connected, webhook_secret: "s3cr3t-value-shown-once", has_token: true });
+    renderCard();
+    await userEvent.type(await screen.findByLabelText("Repository URL"), "https://github.com/org/private");
+    const field = screen.getByLabelText(/access token/i);
+    expect(field).toHaveAttribute("type", "password");
+    await userEvent.type(field, "ghp_exampletoken1234567890");
+    await userEvent.click(screen.getByRole("button", { name: /connect repository/i }));
+    expect(mocks.connectRepository).toHaveBeenCalledWith("p1", "https://github.com/org/private", "", { token: "ghp_exampletoken1234567890" });
+    await screen.findByDisplayValue("s3cr3t-value-shown-once");
+  });
+
+  it("says a token is stored without ever showing it, and keeps it unless a new one is typed", async () => {
+    mocks.repository.mockResolvedValue({ ...connected, has_token: true, report_status: false, status_fail_on: "high" });
+    mocks.connectRepository.mockResolvedValue({ ...connected, has_token: true, report_status: true, status_fail_on: "medium" });
+    renderCard();
+    const field = await screen.findByLabelText(/access token/i);
+    expect(field).toHaveValue("");
+    expect(screen.getByText(/a token is stored/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText(/report the result/i));
+    await userEvent.selectOptions(screen.getByLabelText(/fail the status/i), "medium");
+    await userEvent.click(screen.getByRole("button", { name: /save access settings/i }));
+    expect(mocks.connectRepository).toHaveBeenCalledWith("p1", "https://github.com/org/repo", "main", { report_status: true, status_fail_on: "medium" });
+  });
+
+  it("removes the token and turns reporting off", async () => {
+    mocks.repository.mockResolvedValue({ ...connected, has_token: true, report_status: true, status_fail_on: "high" });
+    mocks.connectRepository.mockResolvedValue({ ...connected, has_token: false });
+    renderCard();
+    await userEvent.click(await screen.findByRole("button", { name: /^remove$/i }));
+    expect(mocks.connectRepository).toHaveBeenCalledWith("p1", "https://github.com/org/repo", "main", { token: "", report_status: false });
+  });
+
+  it("shows why the server refused the settings", async () => {
+    mocks.repository.mockResolvedValue({ ...connected, has_token: false });
+    const { ApiError } = await import("@/api/client");
+    mocks.connectRepository.mockRejectedValue(new ApiError(422, "reporting commit statuses needs an access token with permission to write them"));
+    renderCard();
+    await userEvent.click(await screen.findByLabelText(/report the result/i));
+    await userEvent.click(screen.getByRole("button", { name: /save access settings/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("needs an access token");
+  });
+});
+
 describe("ScanRepositoryButton", () => {
   it("starts a scan and opens it", async () => {
     mocks.scanRepository.mockResolvedValue({ id: "scan-42" });

@@ -75,8 +75,9 @@ taught something, and what is next. Dates are 2026.
 - [x] External scan workers (database-backed queue with leases) and a shared rate limiter (database or Redis) for multi-replica deployments
 - [ ] Per-project fairness in the queue, worker autoscaling signals, object storage for sources (no shared volume)
 - [x] PR annotations (GitHub Action: `securescan ci`, diff-aware gating)
-- [x] Git integration: connect a public repository, clone-and-scan, GitHub/GitLab push webhooks (SSRF-guarded)
-- [ ] Check runs / commit statuses back to the Git host, private repositories (stored credentials, GitHub App)
+- [x] Git integration: connect a repository (public, or private with an access token), clone-and-scan, GitHub/GitLab push webhooks (SSRF-guarded)
+- [x] Commit statuses back to the Git host (GitHub, GitHub Enterprise, GitLab) and private repositories with an encrypted access token
+- [ ] Check runs with line annotations and PR comments (need a GitHub App rather than a token), a GitHub App installation flow, Bitbucket
 - [x] Per-project members and roles (viewer / developer / maintainer / owner), per-tenant quotas
 - [x] SSO (OpenID Connect, authorization code + PKCE): account linking, domain allow-list, optional SSO-only mode
 - [ ] SAML, group/role mapping from the provider, provider-initiated logout, ownership transfer, invitations for people without an account yet, per-organisation tenants

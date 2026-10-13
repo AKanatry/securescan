@@ -170,14 +170,34 @@ members can leave a project themselves. The project's alerts still go to the own
 
 ## Git repositories and webhooks
 
-In the project page API (`PUT /api/projects/{id}/repository`) connect a **public** repository; the response contains the
+In the project page API (`PUT /api/projects/{id}/repository`) connect a repository; the response contains the
 webhook secret exactly once. On GitHub add a webhook with payload URL `https://<host>/api/webhooks/<project id>`,
 content type `application/json`, that secret, and the *push* event. On GitLab use the same URL, the secret as the *Secret
 token* and the *Push events* trigger. A push to the configured branch (or the default branch when none is set) queues a
 scan, labelled `branch@abc1234 (push)`; repeated deliveries of one commit are scanned once.
 
-Private repositories are not supported (the server stores no Git credentials). Behind a reverse proxy, make sure the
-proxy forwards the raw request body unchanged - the signature covers its exact bytes.
+**Private repositories** need an access token (`token` in the same request, or the *Access token* field on the project page): a
+GitHub fine-grained token with read access to *Contents* (and *Commit statuses: write* for the next paragraph), or a GitLab
+token with `read_repository` (and `api` for statuses). It is stored encrypted, never shown again, and used only for the clone.
+Git 2.31 or newer is required on the server for authenticated clones.
+
+**Commit statuses.** With `report_status` on (and a token), every repository scan posts a status named `securescan` to the
+scanned commit: `pending` once the commit is known, then `success` or `failure` - failure means *new* findings (compared with
+the previous full scan) at or above `status_fail_on` (`low` / `medium` / `high` / `critical`, default `high`) - or `error` when
+the scan could not run. The first scan is a baseline and never fails. A pull request shows the status of its head commit, so
+pushing the branch is enough; mark `securescan` as a required check in the branch protection rules to gate merging. The link
+on the status goes to the scan when `PUBLIC_BASE_URL` is set. A refused status (wrong token, missing permission) appears in
+the scan's diagnostics and never changes the scan itself. GitHub Enterprise and self-hosted GitLab work out of the box
+(the API is derived from the repository URL); `STATUS_API_BASE` overrides it.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STATUS_ENABLED` | `true` | switch the whole feature off for the server |
+| `STATUS_API_BASE` | empty | API base URL instead of the one derived from the repository URL |
+| `STATUS_ALLOW_PRIVATE_HOSTS` / `STATUS_ALLOW_INSECURE_HTTP` | `false` | for a Git host on a private network or without TLS (each weakens the SSRF controls) |
+| `STATUS_TIMEOUT_SECONDS` | `10` | per request |
+
+Behind a reverse proxy, make sure the proxy forwards the raw request body unchanged - the signature covers its exact bytes.
 
 ## Alerts
 

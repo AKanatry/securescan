@@ -18,6 +18,7 @@ from securescan_server.notify import Notifier
 from securescan_server.oidc import OidcClient
 from securescan_server.ratelimit import Limiter
 from securescan_server.security import RateLimiter, TokenError, TokenService
+from securescan_server.statuses import StatusReporter
 from securescan_server.worker import ScanExecutor
 
 _bearer = HTTPBearer(auto_error=False)
@@ -32,6 +33,7 @@ class AppContext:
     explainer: Explainer
     limiter: Limiter = field(default_factory=RateLimiter)
     notifier: Notifier | None = None
+    reporter: StatusReporter | None = None
     oidc: OidcClient | None = None
 
 

@@ -63,6 +63,17 @@ export interface Repository {
   webhook_url: string | null;
   /** present only in the response that creates or rotates it */
   webhook_secret: string | null;
+  /** an access token is stored (it is never returned) */
+  has_token?: boolean;
+  report_status?: boolean;
+  status_fail_on?: "low" | "medium" | "high" | "critical";
+}
+
+/** What can be changed about how SecureScan talks to the Git host. `token`: undefined keeps it, "" removes it. */
+export interface RepositoryAccess {
+  token?: string;
+  report_status?: boolean;
+  status_fail_on?: "low" | "medium" | "high" | "critical";
 }
 
 export interface AuthConfig {

@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # shown to users to build webhook URLs; empty: they see the path only
 
     # --- notifications (Slack-compatible webhooks, signed generic webhooks, e-mail to the project owner)
+    # commit statuses reported back to the Git host for repository scans
+    status_enabled: bool = True
+    status_api_base: str = ""  # override of the host's API base (GitHub Enterprise, tests); empty: derived from the repository URL
+    status_allow_private_hosts: bool = False
+    status_allow_insecure_http: bool = False
+    status_timeout_seconds: float = 10.0
     notify_enabled: bool = True
     notify_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)  # empty: any public host
     notify_allow_private_hosts: bool = False

@@ -206,14 +206,14 @@ class TestFetch:
         with pytest.raises(RepositoryError, match="size limit"):
             fetch_repository(str(repo), None, tmp_path / "out", small)
 
-    def test_repository_without_python_files(self, tmp_path, settings):
+    def test_repository_without_analysable_files(self, tmp_path, settings):
         path = tmp_path / "docs"
         path.mkdir()
         git(path, "init")
         (path / "a.md").write_text("x", encoding="utf-8")
         git(path, "add", "-A")
         git(path, "commit", "-m", "docs")
-        with pytest.raises(RepositoryError, match="no Python files"):
+        with pytest.raises(RepositoryError, match="no analysable files"):
             fetch_repository(str(path), None, tmp_path / "out", settings)
 
     def test_disabled(self, repo, settings, tmp_path):
@@ -288,7 +288,7 @@ class TestRepositoryApi:
         assert client.delete(f"/api/projects/{pid}/repository", headers=h).status_code == 204
         assert client.get(f"/api/projects/{pid}/repository", headers=h).json() == {
             "configured": False, "url": None, "branch": None, "webhook_path": None, "webhook_url": None,
-            "webhook_secret": None}
+            "webhook_secret": None, "has_token": False, "report_status": False, "status_fail_on": "high"}
         assert deliver(client, pid, {"ref": "refs/heads/main"}, secret).status_code == 404
         assert client.post(f"/api/projects/{pid}/scans/repository", headers=h, json={}).status_code == 409
 

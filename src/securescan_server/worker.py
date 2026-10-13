@@ -37,7 +37,7 @@ from pathlib import Path
 
 from sqlalchemy import or_, select, update
 
-from securescan_server import metrics
+from securescan_server import metrics, secretbox
 from securescan_server.config import Settings
 from securescan_server.db import Database, utcnow
 from securescan_server.gitsource import fetch_repository
@@ -67,6 +67,7 @@ class ScanExecutor:
         self._lost: set[str] = set()
         self._lock = threading.Lock()
         self.on_finished: Callable[[str], None] | None = None  # called once a scan completed or failed
+        self.on_started: Callable[[str], None] | None = None  # called once a repository scan knows its commit
 
     @property
     def lease(self) -> timedelta:
@@ -194,7 +195,7 @@ class ScanExecutor:
                     return
                 root = self.settings.sources_dir / scan_id
                 config = sanitize_config({**(scan.project.settings or {}), **(scan.config or {})})
-                remote = ((scan.project.repo_url, scan.branch or scan.project.repo_branch)
+                remote = ((scan.project.repo_url, scan.branch or scan.project.repo_branch, scan.project.repo_token)
                           if scan.source_type == "git" else None)
             if remote is not None:
                 shutil.rmtree(root, ignore_errors=True)  # a retried attempt must not see the leftovers of the last one
@@ -251,6 +252,14 @@ class ScanExecutor:
             except Exception:
                 log.exception("lease renewal for scan %s failed", scan_id)
 
+    def _announce_started(self, scan_id: str) -> None:
+        """Tell the status reporter that the scanned commit is known (a failure here never affects the scan)."""
+        if self.on_started is not None:
+            try:
+                self.on_started(scan_id)
+            except Exception:
+                log.exception("start hook failed for scan %s", scan_id)
+
     def _announce(self, scan_id: str) -> None:
         """Tell the notifier a scan reached a final state; a notification problem never affects the scan."""
         if self.on_finished is not None:
@@ -259,10 +268,16 @@ class ScanExecutor:
             except Exception:
                 log.exception("notification hook failed for scan %s", scan_id)
 
-    def _fetch_repository(self, scan_id: str, root: Path, url: str | None, branch: str | None) -> None:
+    def _fetch_repository(self, scan_id: str, root: Path, url: str | None, branch: str | None,
+                          sealed_token: str | None = None) -> None:
         """Clone the project's repository into the scan's source directory and record the scanned commit."""
         if not url:
             raise RuntimeError("the project no longer has a repository configured")
+        token = None
+        if sealed_token:
+            token = secretbox.unseal(self.settings.secret_key, sealed_token)
+            if token is None:
+                raise RuntimeError("the stored access token cannot be read (the server's secret key changed): enter it again")
 
         def register(proc: subprocess.Popen[bytes]) -> None:
             with self._lock:
@@ -271,7 +286,7 @@ class ScanExecutor:
                     proc.kill()
 
         try:
-            sha, resolved = fetch_repository(url, branch, root, self.settings, on_proc=register)
+            sha, resolved = fetch_repository(url, branch, root, self.settings, on_proc=register, token=token)
         except Exception:
             shutil.rmtree(root, ignore_errors=True)
             if scan_id in self._cancelled:
@@ -286,6 +301,7 @@ class ScanExecutor:
             scan = s.get(Scan, scan_id)
             if scan is not None:
                 scan.commit_sha, scan.branch = sha, (resolved or scan.branch)
+        self._announce_started(scan_id)
 
     def _finish(self, scan_id: str, status: str, error: str | None) -> bool:
         """Record a scan's final state, but only if this worker still owns it."""

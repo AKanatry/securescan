@@ -3,7 +3,7 @@ import { Copy, GitBranch, KeyRound, Link2Off, Webhook } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
-import type { Repository } from "@/api/types";
+import type { Repository, RepositoryAccess } from "@/api/types";
 import { Field, Modal, Skeleton, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/context/toast";
 
@@ -70,12 +70,89 @@ function SecretPanel({ repo, origin }: { repo: Repository; origin: string }) {
   );
 }
 
+/** The access token (write-only) and the commit status SecureScan reports back to the Git host. */
+function AccessPanel({ repo, projectId, onSaved }: { repo: Repository; projectId: string; onSaved: () => void }) {
+  const toast = useToast();
+  const [token, setToken] = useState("");
+  const [report, setReport] = useState(!!repo.report_status);
+  const [failOn, setFailOn] = useState<NonNullable<Repository["status_fail_on"]>>(repo.status_fail_on ?? "high");
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (access: RepositoryAccess) => api.connectRepository(projectId, repo.url ?? "", repo.branch ?? "", access),
+    onSuccess: () => {
+      setToken("");
+      setProblem(null);
+      onSaved();
+      toast.success("Access settings saved");
+    },
+    onError: (e: ApiError) => setProblem(e.message),
+  });
+  return (
+    <div className="secret-panel" role="group" aria-label="Access and commit status">
+      <Field
+        label="Access token"
+        htmlFor="repo-token"
+        hint={
+          repo.has_token
+            ? "A token is stored (encrypted, never shown again). Type a new one to replace it."
+            : "Needed for private repositories and for reporting commit statuses. Read access to the code; write access to commit statuses."
+        }
+      >
+        <div className="input-row">
+          <input
+            id="repo-token"
+            className="input mono"
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder={repo.has_token ? "unchanged" : "github_pat_…"}
+            maxLength={300}
+          />
+          {repo.has_token && (
+            <button className="btn btn--sm" onClick={() => save.mutate({ token: "", report_status: false })} disabled={save.isPending}>
+              Remove
+            </button>
+          )}
+        </div>
+      </Field>
+      <label className="switch">
+        <input type="checkbox" checked={report} onChange={(e) => setReport(e.target.checked)} />
+        <span>Report the result to the Git host as a commit status, so a pull request shows it</span>
+      </label>
+      <Field label="Fail the status on new findings of" htmlFor="repo-failon" hint="The first scan is a baseline and never fails.">
+        <select id="repo-failon" className="select" value={failOn} onChange={(e) => setFailOn(e.target.value as typeof failOn)}>
+          <option value="low">low severity or above</option>
+          <option value="medium">medium severity or above</option>
+          <option value="high">high severity or above</option>
+          <option value="critical">critical severity</option>
+        </select>
+      </Field>
+      {problem && (
+        <div className="alert alert--danger" role="alert">
+          <div>{problem}</div>
+        </div>
+      )}
+      <div>
+        <button
+          className="btn"
+          onClick={() => save.mutate({ ...(token.trim() ? { token: token.trim() } : {}), report_status: report, status_fail_on: failOn })}
+          disabled={save.isPending}
+        >
+          {save.isPending ? <Spinner label="Saving" /> : <KeyRound />} Save access settings
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function RepositoryCard({ projectId }: { projectId: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ["repository", projectId], queryFn: () => api.repository(projectId) });
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("");
+  const [connectToken, setConnectToken] = useState("");
   const [fresh, setFresh] = useState<Repository | null>(null); // the response that carries the one-time secret
   const [confirm, setConfirm] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -85,9 +162,10 @@ export function RepositoryCard({ projectId }: { projectId: string }) {
     qc.invalidateQueries({ queryKey: ["project", projectId] });
   };
   const connect = useMutation({
-    mutationFn: () => api.connectRepository(projectId, url.trim(), branch),
+    mutationFn: () => api.connectRepository(projectId, url.trim(), branch, ...(connectToken.trim() ? [{ token: connectToken.trim() }] : [])),
     onSuccess: (r) => {
       setProblem(null);
+      setConnectToken("");
       setFresh(r.webhook_secret ? r : null);
       refresh();
       toast.success("Repository connected");
@@ -128,6 +206,7 @@ export function RepositoryCard({ projectId }: { projectId: string }) {
             {repo.branch ? <span className="mono">{repo.branch}</span> : <span className="muted">default branch</span>}
           </p>
           <SecretPanel repo={fresh ?? repo} origin={origin} />
+          <AccessPanel key={`${repo.has_token}-${repo.report_status}-${repo.status_fail_on}`} repo={repo} projectId={projectId} onSaved={refresh} />
           <div className="btn-row">
             <button className="btn" onClick={() => rotate.mutate()} disabled={rotate.isPending}>
               {rotate.isPending ? <Spinner label="Rotating" /> : <KeyRound />} Rotate secret
@@ -140,7 +219,7 @@ export function RepositoryCard({ projectId }: { projectId: string }) {
       ) : (
         <>
           <p className="secondary">
-            Connect a public repository to scan it without uploading a ZIP, and scan automatically on every push. Only <code>https://</code> URLs are supported.
+            Connect a repository to scan it without uploading a ZIP, and scan automatically on every push. Only <code>https://</code> URLs are supported; a private repository needs an access token.
           </p>
           <div className="settings-row">
             <Field label="Repository URL" htmlFor="repo-url">
@@ -150,6 +229,9 @@ export function RepositoryCard({ projectId }: { projectId: string }) {
               <input id="repo-branch" className="input mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" maxLength={100} />
             </Field>
           </div>
+          <Field label="Access token (optional)" htmlFor="repo-token-new" hint="For a private repository. It is stored encrypted and never shown again.">
+            <input id="repo-token-new" className="input mono" type="password" autoComplete="off" value={connectToken} onChange={(e) => setConnectToken(e.target.value)} maxLength={300} />
+          </Field>
           {problem && (
             <div className="alert alert--danger" role="alert">
               <div>{problem}</div>

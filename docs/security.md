@@ -56,6 +56,8 @@ them, with the tests that pin each control down.
 | 19 | **SSRF through the repository URL** (cloud metadata, loopback, internal services) | `https` only, no embedded credentials; the host must resolve **only** to public addresses (checked when it is configured and again before every clone, IPv4-mapped IPv6 included); optional host allow-list; redirects disabled in git | `test_repository.py::TestUrlValidation` |
 | 20 | **Argument / command injection into `git`** (`--upload-pack=…`, `-oProxyCommand=…`) | no shell; URL and branch validated by a strict grammar and passed after `--`/`--branch`; a branch from a webhook payload is validated again; scrubbed environment (no system/user git config, no prompts) | `TestUrlValidation`, `TestBranch`, `TestFetch::test_invalid_branch_never_reaches_git` |
 | 21 | **Hostile repository content** (hooks, symlinks, submodules, huge trees) | shallow clone with `core.symlinks=false`, no submodules, no tags; hooks are never installed by a clone and nothing in the clone is executed; only analysable files are copied out, no symlinks, under the upload's count/size limits; the clone is deleted; hard timeout, killable on cancel | `TestFetch` |
+| 29 | **Leaking a repository token** (process list, logs, URLs, redirects, error messages, API responses, other hosts) | it is sent to `git` only as `GIT_CONFIG_*` environment variables holding an `http.<scheme>://<host>/.extraHeader` scoped to the validated host - never in the URL or the command line, not on disk; redirects are refused; git's messages are scrubbed of it; the API returns only `has_token`; it is sealed with a key derived from the server secret; a stored token that cannot be decrypted fails the scan with an explanation instead of falling back to anonymous access | `test_statuses.py::TestAuthenticatedClone`, `TestRepositoryApi`, `TestSecretBox` |
+| 30 | **The commit-status call as an SSRF / token-exfiltration channel** | the API base is derived from the repository URL (github.com, GitHub Enterprise `/api/v3`, GitLab `/api/v4`) or set by the operator, and goes through the same `netguard` as alerts: public addresses only unless allowed, connection pinned to the validated address, no redirects, size-capped response; the token goes only to that host; refusals are shown as "the token was rejected / may not write commit statuses", never with the token | `TestReporting` |
 | 22 | **Forged or replayed webhooks** | HMAC-SHA256 / shared-token verified in constant time **before** the payload is parsed; secret per project (random, rotatable, cleared on disconnect); body capped at 1 MB; per-project rate limit; commits already scanned are not queued again; a cap on active scans per project | `TestWebhook` |
 
 ## What the platform does *not* protect against
@@ -77,9 +79,13 @@ them, with the tests that pin each control down.
   network as far as the Git integration allows, or run them with `SECURESCAN_GIT_ENABLED=false`.
 * Alert delivery is best effort: a down receiver loses the message after one retry (the failure is logged and shown on the
   channel). The generic webhook's signing secret, like the Git webhook secret, is stored in clear text in the database.
-* Private repositories: no Git credentials are stored, so none are protected or leaked. The per-project **webhook secret**
-  is stored in the database in clear text (verifying an HMAC needs the raw value), so treat the database as sensitive; it is
-  shown to the owner once and is revoked by rotating or disconnecting.
+* Repository **access tokens** (private repositories, commit statuses) are encrypted at rest with a key derived from
+  `SECURESCAN_SECRET_KEY` (Fernet: AES + HMAC, random IV) and are never returned by the API, not even as ciphertext; a database
+  dump alone does not reveal them, but a dump together with the secret key does, and rotating the secret key makes stored
+  tokens unreadable (they must be entered again; scans then fail with a message saying so). Give the token the least
+  privilege that works: read access to the repository's code, plus *Commit statuses: write* if statuses are reported. The
+  per-project **webhook secret** is still stored in clear text (verifying an HMAC needs the raw value), so treat the database
+  as sensitive; it is shown to the owner once and is revoked by rotating or disconnecting.
 * Denial of service by many large concurrent uploads is mitigated by size limits and a bounded worker pool, not by
   per-tenant quotas (a roadmap item).
 

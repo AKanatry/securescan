@@ -38,6 +38,7 @@ from securescan_server.routes import (
     webhooks,
 )
 from securescan_server.security import TokenService
+from securescan_server.statuses import StatusReporter
 from securescan_server.worker import ScanExecutor, purge_old_sources
 
 log = logging.getLogger("securescan.api")
@@ -71,9 +72,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                "(it builds the redirect URI registered with the identity provider)")
     oidc_client = OidcClient(settings) if settings.oidc_enabled else None
     notifier = Notifier(db, settings)
-    executor.on_finished = notifier.scan_finished
+    reporter = StatusReporter(db, settings)
+
+    def finished(scan_id: str) -> None:
+        notifier.scan_finished(scan_id)
+        reporter.scan_finished(scan_id)
+
+    executor.on_finished = finished
+    executor.on_started = reporter.scan_started
     ctx = AppContext(settings=settings, db=db, tokens=tokens, executor=executor, explainer=build_explainer(settings),
-                     notifier=notifier, oidc=oidc_client, limiter=build_limiter(settings, db))
+                     notifier=notifier, reporter=reporter, oidc=oidc_client, limiter=build_limiter(settings, db))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -90,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         executor.shutdown()
         notifier.shutdown()
+        reporter.shutdown()
         db.dispose()
 
     app = FastAPI(

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Private repositories and commit statuses.** A project can store an access token (encrypted with a key derived from
+  `SECURESCAN_SECRET_KEY`, never returned by the API) that is used for authenticated clones - passed to git only through
+  `GIT_CONFIG_*` environment variables scoped to the repository's host, never in the URL or the command line. With
+  `report_status` on, every repository scan posts a `securescan` commit status to GitHub, GitHub Enterprise or GitLab: `pending`
+  when the commit is known, then success/failure (failure = new findings at or above `status_fail_on`; the first scan is a
+  baseline) or error. A pull request shows the status of its head commit. New settings `STATUS_*`; migration `0008`; UI on the
+  repository card. Git 2.31+ is required for authenticated clones
 - JavaScript/TypeScript coverage: Hapi (`server.route({...})`), Next.js (pages API routes and app-router route handlers),
   AWS Lambda handlers; EJS and Handlebars templates (raw output of a request value passed to `res.render`, reported at the
   template line); new rules **SS012 XPath injection**, **SS013 LDAP injection**, **SS014 prototype pollution**
