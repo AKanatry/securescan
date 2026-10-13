@@ -123,13 +123,23 @@ is **0 findings**, and CI now fails if that regresses (`selfscan` job).
 
 | Input | Size | Time | Throughput |
 |---|---|--:|--:|
-| CPython standard library (excluding tests) | 593 files, 295,883 LOC, 15,364 functions | 30.2 s | **≈ 9.8k LOC/s** |
+| CPython 3.14 standard library (excluding tests) | 653 files, 316,451 LOC, 16,752 functions | 24.9 s | **≈ 12.7k LOC/s** |
 | SecureScan itself | 53 files, 7.5k LOC | 1.5 s | ≈ 5k LOC/s |
 
-Phases for the stdlib run: parse + index 7.1 s, detectors 8.0 s, taint analysis 13.7 s. No internal errors on any file.
+Phases for the stdlib run (best of three): parse + index 4.3 s, detectors 4.2 s, taint analysis 15.8 s. No internal errors on
+any file. The same input took 31.6 s (≈ 10.0k LOC/s) before the changes below; the taint phase, which is half of the time
+now, did not move. (Earlier revisions of this page quoted 30.2 s for an older, smaller standard library; the figures here
+were re-measured with the commands in `docs/analysis.md` §9.)
 Profiling-driven fixes along the way: a single cached AST traversal per function (3× faster), one-pass per-class field
 typing, and the discovery of an infinite recursion on self-referential constants (`flags = list(flags)`), now guarded and
-tested.
+tested. The latest round: imports are collected by walking statements instead of every AST node, a per-module cache for
+`uses_framework`, and a one-regex prefilter in front of the twelve provider-token patterns (all behaviour-preserving, with
+tests that pin the two assumptions).
+
+**Parallelism was measured and rejected.** Parsing in worker processes would have to send the trees back; on 200 stdlib
+modules `ast.parse` took 1.67 s, pickling the trees 0.86 s and unpickling them 1.53 s, so the parent would spend about as
+long receiving a tree as parsing it. The detectors need the whole project index and would pay the same transfer. Memoising
+`Qualifier.qualify` was tried too and reverted: the A/B difference (3 %) was inside the run-to-run noise (±20 %).
 
 ### 6. Test suite
 

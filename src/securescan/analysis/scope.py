@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -147,6 +148,7 @@ class ModuleInfo:
     const_values: dict[str, ast.expr] = field(default_factory=dict)  # names assigned exactly once at top level
     key_counts: dict[str, int] = field(default_factory=dict)  # disambiguates redefined functions
     module_func: FuncInfo | None = None
+    _framework_cache: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def line_text(self, lineno: int) -> str:
         if 1 <= lineno <= len(self.lines):
@@ -154,7 +156,11 @@ class ModuleInfo:
         return ""
 
     def uses_framework(self, prefix: str) -> bool:
-        return any(m == prefix or m.startswith(prefix + ".") for m in self.imported_modules)
+        known = self._framework_cache.get(prefix)
+        if known is None:  # imports are collected before anything asks, and never change afterwards
+            known = self._framework_cache[prefix] = any(
+                m == prefix or m.startswith(prefix + ".") for m in self.imported_modules)
+        return known
 
 
 # ----------------------------------------------------------------------------------------------
@@ -169,8 +175,24 @@ def _resolve_relative(module: ModuleInfo, level: int, target: str | None) -> str
     return base
 
 
+def _statements(body: list[ast.stmt]):
+    """Every statement of a module, nested ones included, in the order ``ast.walk`` would reach them.
+
+    Imports are statements, so walking statements only skips the (much larger) expression trees.
+    """
+    queue: deque[Any] = deque(body)
+    while queue:
+        stmt = queue.popleft()
+        yield stmt
+        if type(stmt) in {ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef}:
+            queue.extend(stmt.body)
+        else:
+            for sub in _child_stmt_lists(stmt):
+                queue.extend(sub)
+
+
 def collect_imports(module: ModuleInfo) -> None:
-    for node in ast.walk(module.tree):
+    for node in _statements(module.tree.body):
         if isinstance(node, ast.Import):
             for a in node.names:
                 module.imported_modules.add(a.name)

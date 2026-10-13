@@ -33,6 +33,8 @@ _PROVIDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OpenAI API key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{40,}\b")),
     ("JSON Web Token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
 ]
+# every provider pattern starts with one of these literals: lines without any cannot match, so skip the twelve searches
+_PROVIDER_PREFILTER = re.compile(r"AKIA|ASIA|gh[pousr]_|github_pat_|xox[baprs]-|[sr]k_live_|AIza|SG\.|npm_|whsec_|sk-|eyJ")
 _PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----")
 _KEY_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 _URL_CREDS = re.compile(r"\b[a-z][a-z0-9+.\-]*://([^\s:/@'\"]+):([^\s@/'\"]{3,})@[^\s/'\"]+", re.I)
@@ -130,13 +132,14 @@ class SecretScanner:
                 if _KEY_BODY.search(tail):
                     self.finding("private-key", module, i, 0, "Private key material embedded in source", "",
                                  Confidence.HIGH)
-            for label, pat in _PROVIDER_PATTERNS:
-                m = pat.search(line)
-                if m:
-                    self.finding("provider-token", module, i, m.start(), f"{label} found in source",
-                                 m.group(0), Confidence.HIGH)
-                    break
-            m = _URL_CREDS.search(line)
+            if _PROVIDER_PREFILTER.search(line):
+                for label, pat in _PROVIDER_PATTERNS:
+                    m = pat.search(line)
+                    if m:
+                        self.finding("provider-token", module, i, m.start(), f"{label} found in source",
+                                     m.group(0), Confidence.HIGH)
+                        break
+            m = _URL_CREDS.search(line) if "://" in line and "@" in line else None
             if m and not _PLACEHOLDER.match(m.group(2)) and m.group(2).lower() not in {"password", "pass", "pwd"}:
                 self.finding("hardcoded-secret", module, i, m.start(), "Credentials embedded in a URL",
                              m.group(2), Confidence.MEDIUM)

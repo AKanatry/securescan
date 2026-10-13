@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Performance: scanning is about 20 % faster end to end (stdlib: 31.6 s -> 24.9 s, parse+index -40 %, detectors -49 %) with
+  identical findings - imports are collected from statements instead of every AST node, `uses_framework` is cached, and
+  secrets scanning prefilters lines before the provider patterns. Parallel parsing was evaluated and rejected with numbers
+  (docs/evaluation.md)
 - Engine: functions handed to other code are followed. `Thread(target=f, args=...)`, `Timer`, `Process`, `executor.submit` / `map`,
   `loop.run_in_executor`, `pool.apply_async`, `asyncio.to_thread`, `atexit.register`, `map` / `filter` are evaluated as the call
   `f(...)` they make, and lambda bodies are evaluated inline (parameters bound to the real arguments; a lambda given to an

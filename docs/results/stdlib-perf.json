@@ -1,13 +1,14 @@
 {
-  "loc": 295883,
-  "seconds": 30.2,
-  "files": 593,
-  "functions": 15364,
+  "loc": 316451,
+  "seconds": 24.9,
+  "files": 653,
+  "functions": 16752,
   "phase_ms": {
-    "parse+index": 7125.33,
-    "detectors": 7972.16,
-    "taint": 13727.42,
-    "postprocess": 0.33,
-    "discover+read": 1176.47
-  }
+    "parse+index": 4311,
+    "detectors": 4228,
+    "taint": 15793,
+    "discover+read": 565
+  },
+  "python": "3.14",
+  "note": "best of three; stdlib without test directories; measured on the same machine before (31.6 s) and after"
 }

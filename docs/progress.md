@@ -52,8 +52,13 @@ taught something, and what is next. Dates are 2026.
 - [x] Equality/containment guards against non-constant trusted values
 - [x] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
 - [ ] Template inheritance blocks, custom template tags/filters, other engines (Mako, Tornado)
-- [ ] Incremental analysis (re-analyse only changed files + dependants)
-- [ ] Parallel parsing / detectors (parse+index is 24 % of runtime)
+- [ ] Incremental analysis (re-analyse only changed files + dependants). Not started on purpose: a file's findings depend on
+  other files in both directions (callee summaries, caller taint into its parameters, imported class types used by the
+  pattern detectors), so a sound cache needs a dependency graph and invalidation that is as hard to get right as the
+  analysis itself, and a scan of a 50k-line repository already takes about 4 s. A whole-input cache (identical inputs ->
+  stored result) would be sound but only helps re-scans of the same commit
+- [x] Faster parse/index and detectors (-40 % / -49 %; whole stdlib scan 31.6 s -> 24.9 s)
+- [x] Parallel parsing: measured and rejected (unpickling a tree costs as much as parsing it; see evaluation.md §5)
 
 **Platform**
 - [ ] External scan workers (queue) and Redis rate limiting for multi-replica deployments

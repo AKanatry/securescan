@@ -200,9 +200,11 @@ respects sanitizers (`bleach.clean`, `escape`, ...).
 
 Per function: the worklist visits each block a bounded number of times (monotone growth in a finite lattice, budget
 `40·|blocks|`). Globally each function is analysed at most 12 times. Measured on the CPython standard library
-(296k LOC, 15k functions, 593 files): **30 s ≈ 9.8k LOC/s** end to end (parse+index 7 s, detectors 8 s, taint 14 s),
+(316k LOC, 17k functions, 653 files): **25 s ≈ 12.7k LOC/s** end to end (parse+index 4.3 s, detectors 4.2 s, taint 15.8 s),
 single process, no internal errors. Hot paths use a single cached traversal per function (`FuncInfo.nodes`) and
-one-pass per-class field typing.
+one-pass per-class field typing; imports are collected from statements only, and secrets scanning prefilters lines before
+running the provider patterns. Taint analysis is now half of the time and is inherently whole-program, so the remaining
+speed-ups would have to come from the analysis itself (see the evaluation page for why parallel parsing was rejected).
 
 ## 10. Extending the model
 
