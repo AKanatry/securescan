@@ -1,0 +1,4 @@
+<p>by {{ owner }}</p>
+{% autoescape off %}
+<div>{{ note }}</div> {# VULN: SS006 #}
+{% endautoescape %}

@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 from securescan.analysis.openapi import looks_like_spec_file
+from securescan.analysis.templates import is_template_name
 from securescan.config import DEFAULT_EXCLUDE_DIRS
 
 _CHUNK = 64 * 1024
@@ -45,7 +46,7 @@ def wanted(rel: str) -> bool:
     if any(p in DEFAULT_EXCLUDE_DIRS or p.endswith(".egg-info") for p in parts[:-1]):
         return False
     name = parts[-1]
-    return name.endswith(".py") or looks_like_spec_file(name)
+    return name.endswith(".py") or is_template_name(name) or looks_like_spec_file(name)
 
 
 def extract_zip(archive: Path, dest: Path, *, max_files: int, max_total_bytes: int) -> int:

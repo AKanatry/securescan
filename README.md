@@ -73,6 +73,7 @@ python scripts/seed_demo.py                         # optional demo data
 |---|---|---|
 | SQL / command / code injection, path traversal, SSRF, XSS, SSTI, open redirect, unsafe deserialization, XXE, ReDoS | SS001-SS011 | inter-procedural taint analysis |
 | Weak hashes & ciphers, insecure randomness, TLS misuse, debug mode, unsafe YAML, JWT verification, archive extraction, file modes, cookies, CSRF | SS020-SS036 | AST pattern rules |
+| Template output without escaping: tainted data reaching `|safe` / `autoescape off` in Jinja2 and Django templates (reported at the template line), Jinja2 environments without autoescape | SS006, SS043-SS044 | taint flow across the render call into the template |
 | Hard-coded credentials, provider tokens, private keys | SS040-SS042 | name heuristics + token formats + entropy (values are masked in reports) |
 
 Frameworks understood out of the box: Flask, Django, DRF, FastAPI/Starlette, aiohttp, Tornado, plus

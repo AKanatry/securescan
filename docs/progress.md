@@ -49,7 +49,8 @@ taught something, and what is next. Dates are 2026.
 - [x] Resolve calls through variables holding functions (aliases, `partial`, returned closures, named lambdas)
 - [ ] Inline lambdas and callbacks (`map(lambda ...)`, `executor.submit(fn, x)`, `threading.Thread(target=fn)`)
 - [x] Equality/containment guards against non-constant trusted values
-- [ ] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
+- [x] Template analysis (`|safe`, autoescape off) for Jinja/Django templates
+- [ ] Template inheritance blocks, custom template tags/filters, other engines (Mako, Tornado)
 - [ ] Incremental analysis (re-analyse only changed files + dependants)
 - [ ] Parallel parsing / detectors (parse+index is 24 % of runtime)
 

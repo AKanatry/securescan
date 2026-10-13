@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Templates: Jinja2 and Django templates are scanned with the Python code. A lexer finds what each template writes without
+  escaping (`|safe`, `{% autoescape off %}`, with `for`/`set`/`with` aliases, macro parameters and `include`/`extends`
+  handled), and the taint engine follows tainted values across `render_template` / Django `render` / `get_template().render` /
+  Starlette `TemplateResponse` into those outputs: **XSS (SS006) is reported at the template line** with the full trace,
+  including through helper functions. Jinja2 `Environment(...)` without autoescape is SS043 (and makes plain `{{ x }}`
+  outputs sinks); SS044 lists unescaped outputs in audit mode. Template files are discovered, uploaded, suppressible
+  (`{# securescan: ignore #}`) and counted in `stats.templates_scanned`
 - Engine: equality and containment guards against variables (`if base not in candidate.parents and candidate != base: abort()`,
   `if name not in ALLOWED: abort()`) sanitize the checked value while the other operand carries no attacker-controlled data;
   "either branch" guards (`and`/`or`) now combine an unconditional effect with a conditional one. Removes the last false

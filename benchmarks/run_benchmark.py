@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT.parent / "src"))
 from securescan import Config, Scanner  # noqa: E402
 from securescan.rules.catalog import RULES  # noqa: E402
 
+LABELED_SUFFIXES = {".py", ".html", ".htm", ".jinja", ".jinja2", ".j2"}  # templates are labeled with {# VULN: SS006 #}
 ANNOTATION = re.compile(r"#\s*(VULN|AUDIT):\s*((?:SS\d+[\s,]*)+)")
 # CWEs that different tools use for the same weakness (Bandit tags MD5 as CWE-327, SecureScan as CWE-328 ...)
 CWE_EQUIV = {328: {327, 328, 916}, 327: {327, 328}, 798: {259, 321, 798}, 321: {321, 798}, 78: {78, 77}}
@@ -36,7 +37,7 @@ def load_truth(corpus: Path, audit: bool) -> tuple[set[Key], set[Key]]:
     """Return (required, optional). ``# AUDIT:`` lines are required only in audit mode, optional otherwise."""
     required: set[Key] = set()
     optional: set[Key] = set()
-    for path in sorted(corpus.rglob("*.py")):
+    for path in sorted(p for p in corpus.rglob("*") if p.suffix in LABELED_SUFFIXES):
         rel = path.relative_to(corpus).as_posix()
         for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             m = ANNOTATION.search(line)

@@ -15,20 +15,28 @@ from securescan.analysis.project import Project
 from securescan.analysis.scope import ModuleInfo, collect_module
 from securescan.analysis.surface import build_entry_points
 from securescan.analysis.taint import TaintEngine
+from securescan.analysis.templates import is_template_name, parse_template
 from securescan.config import Config, glob_to_regex, is_test_path
 from securescan.detectors.patterns import detect_patterns
 from securescan.detectors.secrets import detect_secrets
+from securescan.detectors.templates import detect_template_patterns
 from securescan.findings import hits_to_findings, postprocess, unresolved_param_findings
 from securescan.model import Confidence, Diagnostic, Finding, ScanResult, ScanStats, Severity
 from securescan.rules.catalog import RULES, RULES_BY_NAME
 from securescan.rules.spec import TaintSpec, load_spec
-from securescan.suppress import Suppressions, is_suppressed, load_baseline, parse_suppressions
+from securescan.suppress import (
+    Suppressions,
+    is_suppressed,
+    load_baseline,
+    parse_suppressions,
+    parse_template_suppressions,
+)
 
 _MIN_RECURSION = 6000
 
 
 def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tuple[str, Path]], list[Diagnostic]]:
-    """Return ``(relative posix path, absolute path)`` pairs for every Python file to scan."""
+    """Return ``(relative posix path, absolute path)`` pairs for every Python file, template and API spec to scan."""
     diags: list[Diagnostic] = []
     out: list[tuple[str, Path]] = []
     excludes = [glob_to_regex(p) for p in config.exclude]
@@ -42,7 +50,7 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
     for raw in paths:
         p = Path(raw)
         if p.is_file():
-            if p.suffix == ".py" or looks_like_spec_file(p.name):
+            if _wanted(p.name):
                 rp = p.resolve()
                 if rp not in seen:
                     seen.add(rp)
@@ -55,7 +63,7 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
         for dirpath, dirnames, filenames in os.walk(root, followlinks=config.follow_symlinks):
             dirnames[:] = sorted(d for d in dirnames if d not in config.exclude_dirs and not d.endswith(".egg-info"))
             for fname in sorted(filenames):
-                if not (fname.endswith(".py") or looks_like_spec_file(fname)):
+                if not _wanted(fname):
                     continue
                 full = Path(dirpath) / fname
                 rel = full.relative_to(root).as_posix()
@@ -72,6 +80,10 @@ def discover_files(paths: Iterable[str | Path], config: Config) -> tuple[list[tu
                     diags.append(Diagnostic(str(root), "warning", f"file limit ({config.max_files}) reached"))
                     return out, diags
     return out, diags
+
+
+def _wanted(name: str) -> bool:
+    return name.endswith(".py") or is_template_name(name) or looks_like_spec_file(name)
 
 
 def module_name_for(rel: str) -> tuple[str, bool]:
@@ -144,6 +156,13 @@ class Scanner:
         used_names: set[str] = set()
         spec_docs: list[dict] = []
         for rel, src in sources.items():
+            if is_template_name(rel):
+                info = parse_template(rel, src)
+                if info is not None:
+                    project.templates.add(info)
+                    suppressions[rel] = parse_template_suppressions(src)
+                    stats.templates_scanned += 1
+                continue
             if looks_like_spec_file(rel) and not rel.endswith(".py"):
                 doc = parse_spec(src)
                 if doc is not None:
@@ -179,6 +198,7 @@ class Scanner:
         except RecursionError:
             diags.append(Diagnostic("", "warning", "pattern detectors aborted: expression nesting too deep"))
         detect_secrets(modules, emit)
+        detect_template_patterns(project.templates, emit, self.config.audit)
         phases["detectors"] = (time.perf_counter() - t) * 1000
 
         # 3. taint analysis

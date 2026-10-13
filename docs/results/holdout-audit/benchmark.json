@@ -1,5 +1,5 @@
 {
-  "truth": 54,
+  "truth": 61,
   "securescan": {
     "per_rule": {
       "SS001": {
@@ -35,7 +35,7 @@
         "f1": 1.0
       },
       "SS006": {
-        "tp": 2,
+        "tp": 8,
         "fp": 0,
         "fn": 0,
         "precision": 1.0,
@@ -201,15 +201,31 @@
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0
+      },
+      "SS043": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "SS044": {
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": 1.0,
+        "f1": 0.0
       }
     },
     "overall": {
-      "tp": 53,
-      "fp": 13,
+      "tp": 60,
+      "fp": 14,
       "fn": 1,
-      "precision": 0.803,
-      "recall": 0.981,
-      "f1": 0.883
+      "precision": 0.811,
+      "recall": 0.984,
+      "f1": 0.889
     },
     "false_positives": [
       [
@@ -268,6 +284,11 @@
         "SS026"
       ],
       [
+        "templates/ta_banner.html",
+        1,
+        "SS044"
+      ],
+      [
         "webhook_service.py",
         108,
         "SS026"
@@ -286,8 +307,8 @@
       ]
     ],
     "meta": {
-      "seconds": 0.216,
-      "loc": 755,
+      "seconds": 0.236,
+      "loc": 834,
       "diagnostics": []
     }
   }

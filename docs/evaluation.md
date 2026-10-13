@@ -23,13 +23,13 @@ as MD5 = CWE-327/328), restricted to CWEs both tools cover.
 
 ### 1. Tuned corpus (`benchmarks/corpus`) - a regression suite, not evidence of accuracy
 
-111 labeled vulnerable lines plus many deliberately safe look-alikes (parameterized queries, allow-lists, sanitizers,
+112 labeled vulnerable lines plus many deliberately safe look-alikes (parameterized queries, allow-lists, sanitizers,
 guards) across the taint, crypto/TLS/configuration and secret rules, written as Flask/Django/SQLAlchemy code.
 
 | Tool | TP | FP | FN | Precision | Recall | F1 |
 |---|--:|--:|--:|--:|--:|--:|
-| **SecureScan** | 111 | 0 | 0 | **1.00** | **1.00** | **1.00** |
-| Bandit (by CWE) | 52 | 49 | 59 | 0.52 | 0.47 | 0.49 |
+| **SecureScan** | 112 | 0 | 0 | **1.00** | **1.00** | **1.00** |
+| Bandit (by CWE) | 52 | 49 | 60 | 0.52 | 0.46 | 0.49 |
 
 **Read this with care.** I developed the engine *while looking at this corpus*: its first run scored P 0.64 / R 0.96, and
 the engine was then improved until it passed. The perfect score therefore shows the engine handles those
@@ -39,7 +39,8 @@ constructs, not that it generalises. It is kept as a regression gate (`check_thr
 ### 2. Held-out set (`benchmarks/holdout`) - the number to trust
 
 Written afterwards, in a different style (five multi-function services: a FastAPI webhook service, a Django blog, a data
-pipeline/CLI, an auth service, a file API) plus a file of deliberately hard constructs. 54 labeled lines.
+pipeline/CLI, an auth service, a file API) plus a file of deliberately hard constructs. 54 labeled lines originally; 7 more were added with the template analysis
+(see ⁴), for 61 now.
 
 | Run | TP | FP | FN | Precision | Recall | F1 |
 |---|--:|--:|--:|--:|--:|--:|
@@ -47,8 +48,9 @@ pipeline/CLI, an auth service, a file API) plus a file of deliberately hard cons
 | SecureScan - after fixing what the run revealed¹ | 47 | 1 | 7 | 0.98 | 0.87 | 0.92 |
 | SecureScan - after resolving calls through callable values² | 50 | 1 | 4 | 0.98 | 0.93 | 0.95 |
 | SecureScan - after modelling equality and containment guards against variables³ | 50 | 0 | 4 | **1.00** | **0.93** | **0.96** |
-| SecureScan - `--audit` (same version) | 53 | 13 | 1 | 0.80 | 0.98 | 0.88 |
-| Bandit (by CWE) | 27 | 19 | 27 | 0.59 | 0.50 | 0.54 |
+| SecureScan - same engine, **61 lines** (adds the template cases)⁴ | 57 | 0 | 4 | 1.00 | 0.93 | 0.97 |
+| SecureScan - `--audit` (61 lines) | 60 | 14 | 1 | 0.81 | 0.98 | 0.89 |
+| Bandit (by CWE, 61 lines) | 27 | 20 | 34 | 0.57 | 0.44 | 0.50 |
 
 ¹ The second row is *partially tuned* (I fixed the engine gaps the first run exposed: no-return calls such as `abort()`,
 open-redirect and `re.sub` idioms, closures and global state, hard-coded key literals, a decorator location bug), so it
@@ -65,6 +67,15 @@ the same reason. The engine change is therefore worth **+3 true positives**, fro
 ³ Removes the one false positive. This is a precision fix with no recall change, and it was driven by the single
 remaining miss of that kind, so treat 1.00 as "no known false positive left", not as a measured rate; the held-out set is
 small (54 labeled lines).
+
+⁴ `benchmarks/holdout/templated_app.py` and `benchmarks/holdout/templates/` were written **after** the template analysis
+existed, to exercise it: 6 template XSS flows (`|safe`, a loop alias, an `include`, a helper function, a Jinja2 `Environment`
+without autoescape, Django `autoescape off`), 1 `Environment(...)` without autoescape, and the look-alikes that must stay
+clean (`bleach.clean`, `escape`, a constant `|safe` banner, `|tojson|safe`, an escaping environment, a constant-context
+variable). It therefore demonstrates behaviour and guards regressions; it is **not** a blind measurement, and the rise from
+0.93 to 0.97 F1 must not be read as one. Bandit cannot read templates, so its recall drops on the same lines. The tuned corpus
+gained one label too: its SSTI demo uses a bare `jinja2.Environment()`, which is a real SS043 finding that had not been
+labeled.
 
 What is still missed in default mode (all documented in [analysis.md](analysis.md#8-known-limitations-by-design)):
 

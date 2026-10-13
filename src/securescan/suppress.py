@@ -59,6 +59,32 @@ def parse_suppressions(source: str) -> Suppressions:
     return out
 
 
+def parse_template_suppressions(source: str) -> Suppressions:
+    """Suppressions in template files: ``{# securescan: ignore[SS006] #}`` (same rules as for Python comments)."""
+    out: Suppressions = {}
+    if "securescan" not in source and "nosec" not in source:
+        return out
+    lines = source.splitlines()
+    for number, text in enumerate(lines, start=1):
+        for comment in re.findall(r"\{#(.*?)#\}", text):
+            m = _IGNORE.search(comment)
+            if m:
+                ids: set[str] | None = {x.strip() for x in m.group(1).split(",") if x.strip()} if m.group(1) else None
+            elif _NOSEC.search(comment):
+                ids = None
+            else:
+                continue
+            target = number
+            if text.strip().startswith("{#") and text.strip().endswith("#}"):  # comment-only line: next code line
+                target = number + 1
+                while target <= len(lines) and not lines[target - 1].strip():
+                    target += 1
+            _merge(out, target, ids)
+            if target != number:
+                _merge(out, number, ids)
+    return out
+
+
 def _merge(out: Suppressions, line: int, ids: set[str] | None) -> None:
     if line in out and out[line] is None:
         return

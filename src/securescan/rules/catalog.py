@@ -115,6 +115,12 @@ _RULES: list[Rule] = [
          "ALLOWED_HOSTS = ['*'] disables Host header validation.",
          "List the exact host names that the application serves."),
     # ---- secret rules -----------------------------------------------------------------------
+    Rule("SS043", "jinja-autoescape-disabled", "Jinja2 autoescaping disabled", "pattern", 79, _A03, "medium",
+         "A Jinja2 Environment is created without autoescaping (Jinja's default is off), so every {{ value }} it renders is written to the page as raw HTML.",
+         "Create the Environment with autoescape=select_autoescape() (or autoescape=True) and mark individual values safe only after sanitising them."),
+    Rule("SS044", "template-unescaped-output", "Template writes a value without escaping", "pattern", 79, _A03, "low",
+         "A template switches escaping off ({% autoescape off %}) or marks a value as safe (|safe), so whatever the view puts in it reaches the page as raw HTML.",
+         "Remove |safe / autoescape off, or sanitise the value in the view (bleach.clean, markupsafe.escape) and mark only the sanitised result safe."),
     Rule("SS040", "hardcoded-secret", "Hard-coded credential", "secret", 798, _A07, "high",
          "A password, key or token is embedded in source code and will leak with the repository.",
          "Load secrets from the environment or a secret manager, and rotate the exposed value."),

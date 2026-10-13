@@ -1,0 +1,3 @@
+{% for c in comments %}
+  <li>{{ c.text|safe }}</li> {# VULN: SS006 #}
+{% endfor %}

@@ -14,6 +14,7 @@ from securescan.analysis.scope import (
     _chain,
     _framework_kind,
 )
+from securescan.analysis.templates import TemplateIndex
 from securescan.rules.spec import TaintSpec
 
 UNKNOWN = "?"
@@ -63,6 +64,7 @@ def _returned_closure(callee: FuncInfo) -> FuncInfo | None:
 class Project:
     def __init__(self, spec: TaintSpec) -> None:
         self.spec = spec
+        self.templates = TemplateIndex()
         self._expanded: dict[int, tuple[ast.Call, ast.Call]] = {}
         self._resolving: set[tuple[str, str]] = set()
         self.modules: dict[str, ModuleInfo] = {}

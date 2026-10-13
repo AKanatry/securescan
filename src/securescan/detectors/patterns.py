@@ -38,6 +38,10 @@ _KEY_ARG = {
     "Crypto.Cipher.AES.new": 0, "Cryptodome.Cipher.AES.new": 0, "itsdangerous.URLSafeSerializer": 0,
     "itsdangerous.URLSafeTimedSerializer": 0, "itsdangerous.TimedSerializer": 0,
 }
+_JINJA_ENVIRONMENTS = frozenset({
+    "jinja2.Environment", "jinja2.environment.Environment", "jinja2.sandbox.SandboxedEnvironment",
+    "jinja2.sandbox.ImmutableSandboxedEnvironment",
+})
 _SUBPROCESS = frozenset({"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
                          "subprocess.Popen"})
 _WEAK_TLS = frozenset({"PROTOCOL_SSLv2", "PROTOCOL_SSLv3", "PROTOCOL_TLSv1", "PROTOCOL_TLSv1_1", "SSLv2",
@@ -134,6 +138,17 @@ class PatternDetector:
                              f"{algo} is cryptographically broken" + (" and is being used on credential-like data" if pw else ""),
                              confidence=Confidence.HIGH if pw else Confidence.MEDIUM,
                              severity=Severity.HIGH if pw else Severity.MEDIUM)
+
+        # Jinja2 environments escape nothing unless asked to
+        if q in _JINJA_ENVIRONMENTS and not any(k.arg is None for k in call.keywords):
+            esc = kws.get("autoescape")
+            if esc is None:
+                self.finding("jinja-autoescape-disabled", call,
+                             "Jinja2 Environment without autoescape: Jinja's default is no escaping",
+                             confidence=Confidence.MEDIUM)
+            elif isinstance(esc, ast.Constant) and not esc.value:
+                self.finding("jinja-autoescape-disabled", call, "Jinja2 Environment created with autoescape disabled",
+                             confidence=Confidence.HIGH)
 
         # weak ciphers / ECB
         if q in _WEAK_CIPHER_CALLS or q in _WEAK_CIPHER_ATTRS:

@@ -242,3 +242,14 @@ def test_metrics_endpoint_can_be_protected_with_a_token(settings):
         assert c.get("/metrics").status_code == 401
         assert c.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert c.get("/metrics", headers={"Authorization": "Bearer s3cret-scrape-token"}).status_code == 200
+
+
+def test_templates_are_extracted_but_other_html_assets_with_bad_names_are_not(tmp_path):
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(make_zip({"app.py": "x=1", "templates/page.html": "{{ x|safe }}", "static/logo.png": "png"}))
+    extract_zip(archive, tmp_path / "out", max_files=10, max_total_bytes=10_000)
+    names = sorted(p.relative_to(tmp_path / "out").as_posix() for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert names == ["app.py", "templates/page.html"]
+    with pytest.raises(ArchiveError):
+        archive.write_bytes(make_zip({"../templates/evil.html": "{{ x }}"}))
+        extract_zip(archive, tmp_path / "out2", max_files=10, max_total_bytes=10_000)

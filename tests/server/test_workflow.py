@@ -181,3 +181,23 @@ def test_attack_surface_lists_entry_points_with_reachable_findings(client, user_
     assert routes["/ping"]["severity"] == "critical" and routes["/ping"]["findings"][0]["title"].startswith("OS command")
     assert routes["/user"]["methods"] == ["GET"] and routes["/user"]["counts"]["high"] == 1
     assert surface[0]["severity"] == "critical"  # most dangerous endpoint first
+
+
+def test_template_findings_survive_upload_and_are_viewable(client, user_token, project):
+    h = auth(user_token)
+    app_py = (
+        "from flask import Flask, request, render_template\n"
+        "app = Flask(__name__)\n\n"
+        "@app.route('/p')\n"
+        "def view():\n"
+        "    return render_template('page.html', body=request.args['b'])\n"
+    )
+    scan = upload(client, project["id"], h, {"app.py": app_py, "templates/page.html": "<div>{{ body|safe }}</div>\n"})
+    done = wait_for_scan(client, scan["id"], h)
+    assert done["status"] == "completed", done
+    items = client.get(f"/api/scans/{scan['id']}/findings", headers=h, params={"rule": "SS006"}).json()["items"]
+    assert [i["file"] for i in items] == ["templates/page.html"]
+    detail = client.get(f"/api/findings/{items[0]['id']}", headers=h).json()
+    assert [s["kind"] for s in detail["traces"][0]["steps"]] == ["source", "call", "sink"]
+    src = client.get(f"/api/scans/{scan['id']}/source", headers=h, params={"path": "templates/page.html"}).json()
+    assert "body|safe" in src["content"] and any(a["line"] == 1 for a in src["annotations"])

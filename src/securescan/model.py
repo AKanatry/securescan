@@ -163,6 +163,7 @@ class Diagnostic:
 class ScanStats:
     files_scanned: int = 0
     files_skipped: int = 0
+    templates_scanned: int = 0
     lines_of_code: int = 0
     functions_analyzed: int = 0
     taint_iterations: int = 0
@@ -173,6 +174,7 @@ class ScanStats:
         return {
             "files_scanned": self.files_scanned,
             "files_skipped": self.files_skipped,
+            "templates_scanned": self.templates_scanned,
             "lines_of_code": self.lines_of_code,
             "functions_analyzed": self.functions_analyzed,
             "taint_iterations": self.taint_iterations,

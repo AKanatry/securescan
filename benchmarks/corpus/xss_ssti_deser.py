@@ -113,7 +113,7 @@ def v_jinja_template():
 
 @app.route("/t4")
 def v_env_from_string():
-    env = jinja2.Environment()
+    env = jinja2.Environment()  # VULN: SS043
     return env.from_string(request.args["t"]).render()  # VULN: SS007
 
 

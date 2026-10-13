@@ -36,6 +36,7 @@ from securescan.analysis.lattice import (
     ts_union,
 )
 from securescan.analysis.project import STATEMENT_TYPE, UNKNOWN, Project, Resolved
+from securescan.analysis.render import describe_render
 from securescan.analysis.scope import FuncInfo
 from securescan.model import Location, TraceStep
 from securescan.rules.spec import ALL, NameMatcher, SinkSpec, TaintSpec
@@ -618,6 +619,8 @@ class FunctionAnalyzer:
 
         if self.reporting:
             self.check_sinks(node, q, recv, arg_ts, kw_ts, has_star, star_kw)
+            if self.project.templates:
+                self.check_templates(node, q, st)
 
         result: TaintSet = EMPTY
         # 1. sources (calls such as input(), os.getenv(), flask.request.get_json())
@@ -803,6 +806,43 @@ class FunctionAnalyzer:
                     if fact.is_sanitized_for(sink.vuln):
                         continue
                     self.record(fact, sink.vuln, q, self.loc(node), self.code(node), conf, sink_step)
+
+    def check_templates(self, node: ast.Call, q: str, st: State) -> None:
+        """A render call hands context variables to a template; tainted ones that the template writes unescaped are XSS."""
+        call = describe_render(node, q, self.fn, self.project)
+        if call is None:
+            return
+        index = self.project.templates
+        templates = index.resolve(call.template, self.m.path)
+        if not templates:
+            return
+        values: dict[str | None, TaintSet] = {}
+        for key, expr in call.entries:
+            ts = self.ev(expr, st)
+            if ts:
+                values[key] = ts_union(values.get(key, EMPTY), ts)
+        if call.from_locals:
+            for name, ts in st.items():
+                if "." not in name and ts:
+                    values[name] = ts_union(values.get(name, EMPTY), ts)
+        if not values:
+            return
+        for template in templates:
+            for out in index.outputs(template, include_plain=call.autoescape_off):
+                sink_loc = Location(out.template, out.line, out.col)
+                sink_step = TraceStep("sink", sink_loc,
+                                      f"Written to the page without escaping ({out.reason}) in `{out.template}`",
+                                      out.snippet)
+                for root in out.roots:
+                    for key in (root, None):
+                        for fact in values.get(key, EMPTY).values():
+                            if fact.is_sanitized_for("xss"):
+                                continue
+                            via = f"as `{root}`" if key is not None else "in a context that is not a literal"
+                            hop = self.step("call", node, f"Passed to template `{template.path}` {via}")
+                            conf = "high" if key is not None and not out.plain else "medium"
+                            self.record(fact.extend(hop), "xss", f"{{{{ {root} }}}} in {out.template}", sink_loc,
+                                        out.snippet, conf, sink_step)
 
     def condition_holds(self, cond: str, node: ast.Call) -> bool:
         kws = {k.arg: k.value for k in node.keywords if k.arg}

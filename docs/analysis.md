@@ -147,6 +147,32 @@ or `os.environ` are not reported (use `--audit` to include them).
 
 **Pattern findings are subsumed by taint findings** on the same line and CWE (one finding, with the trace).
 
+### Templates (`analysis/templates.py`, `analysis/render.py`)
+
+Jinja2 and Django templates (`.html`, `.htm`, `.jinja`, `.jinja2`, `.j2`) are scanned together with the Python code. A
+template is not parsed into a full syntax tree: a lexer reads `{{ ... }}` and `{% ... %}` and keeps exactly what decides
+escaping - `|safe`, `{% autoescape off %}` regions, the aliases made by `for` / `set` / `with` (so `{{ c.text|safe }}`
+inside `{% for c in comments %}` is attributed to `comments`), macro parameters (which are not context variables),
+`include` / `extends` (they share the rendering context), and comments / `raw` / `verbatim` blocks (skipped). Each unescaped
+output is reduced to the *context variables* it is built from.
+
+The data flow is closed on the Python side. A render call - `flask.render_template`, Django `render` /
+`render_to_string` / `get_template(...).render` / `TemplateResponse`, Starlette `TemplateResponse`, a Jinja2
+`env.get_template(...).render` - with a constant template name hands its context to that template. For every context
+variable the template writes unescaped, a tainted value is reported as **XSS (SS006) at the template line**, with the
+trace *source -> render call -> template output*. The check runs inside the normal sink machinery, so it works across
+function boundaries through summaries (a helper that wraps `render_template` is reported for its tainted callers) and
+respects sanitizers (`bleach.clean`, `escape`, ...).
+
+* Context shapes understood: keyword arguments, dict literals, `dict(...)`, a variable bound once to one of those,
+  `locals()`, and `**spread`. Anything else is one wildcard entry that may feed every variable; such findings get
+  *medium* confidence instead of *high*.
+* A Jinja2 `Environment(...)` without `autoescape` (Jinja's default is **off**) writes *every* `{{ value }}` raw. Rendering
+  through one makes plain outputs sinks too (unless the template escapes explicitly), and the creation itself is SS043.
+* SS044 ("template writes a value without escaping") lists every `|safe` / `autoescape off` on a variable *without* a
+  data-flow requirement. It is audit-mode only, because most uses are intentional.
+* Suppress in a template with `{# securescan: ignore[SS006] #}` (same line, or alone on the line above).
+
 ## 7. Confidence, severity and priority
 
 * **Confidence**: `high` for exact-name sinks reached from a concrete source; `medium` for name-only (suffix) sinks and
@@ -163,7 +189,7 @@ or `os.environ` are not reported (use `--audit` to include them).
 | Callable values: `f = helper`, `f = functools.partial(g, a)`, `f = make_runner()` (a function returning one nested function), `f = lambda ...: ...` | resolved when `f` is bound exactly once in its scope. Not resolved: values chosen at run time (`a if c else b`, containers, parameters), lambdas that are not assigned to a name (`map(lambda ...)`), `partial` with `*args`/`**kwargs` |
 | Second-order flows (data stored in a database, then used) | not modelled; database results are `@opaque` |
 | Parameter-only flows with no known caller (`def load(self, table): ...execute(...)`) | reported only in `--audit` (low confidence) |
-| Templates | `|safe` / `autoescape` in template files are not analysed; `mark_safe`/`Markup` calls are |
+| Templates | only Jinja2/Django syntax, only when the template name is a string literal and the context can be read statically; template inheritance blocks, custom tags/filters that mark output safe (`mark_safe` inside a tag), `{% include variable %}`, and values written inside `<script>` without `|tojson` are not modelled. `mark_safe`/`Markup` calls in Python are |
 | Custom validators the engine cannot see (`if not is_valid(x): abort()`) | treated as no validation → potential false positive |
 | Equality and containment against non-literals (`candidate != base`, `name in ALLOWED`) | accepted as a guard only while the other operand is a plain variable path carrying no attacker-controlled data at that point; a parameter counts as trusted (the caller's data is not known inside the callee), so `check(user_a, user_b)` can be a false negative |
 | Languages other than Python | not supported |
