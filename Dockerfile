@@ -9,14 +9,14 @@ COPY web/ ./
 RUN npm run build
 
 # ---- 2. build wheels for the engine + server ---------------------------------------------------
-FROM python:3.13-slim AS wheels
+FROM python:3.14-slim AS wheels
 WORKDIR /src
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[server,postgres,redis]"
 
 # ---- 3. runtime --------------------------------------------------------------------------------
-FROM python:3.13-slim AS runtime
+FROM python:3.14-slim AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
     SECURESCAN_ENVIRONMENT=production \
     SECURESCAN_DATA_DIR=/data \
