@@ -11,7 +11,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from securescan_server.db import Base, UTCDateTime, utcnow
 
-
 # Scans of a whole code base (a ZIP upload or a Git checkout). They are comparable with each other: trends, new/fixed
 # deltas and the project's grade use them. Playground snippets are not.
 FULL_SCAN_TYPES = ("upload", "git")
