@@ -22,3 +22,21 @@ web/playwright-report/
 test-results/
 prof.out
 *_report.json
+
+# Hygiene, IDE/OS, and local agent configs
+*.py[cod]
+.env.local
+.env.*.local
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+AGENTS.md
+CLAUDE.md
+HANDOFF.md
+LESSONS.md
+QWEN.md
+.agents/
+.openai/
+*.skill

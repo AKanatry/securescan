@@ -89,8 +89,11 @@ def _auth_env(url: str, token: str) -> dict[str, str]:
 def _scrub(text: str, token: str | None) -> str:
     if not token:
         return text
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    return text.replace(token, "***").replace(basic, "***")
+    text = text.replace(token, "***")
+    for user in ("x-access-token", "oauth2"):
+        basic = base64.b64encode(f"{user}:{token}".encode()).decode()
+        text = text.replace(basic, "***")
+    return text
 
 
 def _git_env(home: Path) -> dict[str, str]:

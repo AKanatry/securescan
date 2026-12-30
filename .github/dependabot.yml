@@ -4,13 +4,28 @@ updates:
     directory: "/"
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # tree-sitter 0.26.0 crashes the interpreter (access violation, no Python traceback) while walking trees on
+      # Windows / Python 3.14, see docs/progress.md. Lift this only after re-running the JavaScript benchmark and a
+      # large real-project scan on the new release.
+      - dependency-name: "tree-sitter"
+        versions: [">=0.26"]
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: "/web"
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    groups:
+      web-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: "/"
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]

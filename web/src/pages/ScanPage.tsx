@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowLeft, CheckCheck, Download, FileSearch, Hourglass, Search, Square, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { SEVERITIES, type Finding, type ScanDetail, type Severity, type TriageStatus } from "@/api/types";
@@ -156,16 +156,22 @@ export function ScanPage() {
               <Stat label="Suppressed" value={scan.suppressed} />
             </div>
           </div>
-          {scan.diagnostics.length > 0 && (
-            <details className="diagnostics">
-              <summary>{plural(scan.diagnostics.length, "file")} could not be analysed</summary>
-              <ul>
-                {scan.diagnostics.slice(0, 50).map((d, i) => (
-                  <li key={i}>
-                    <span className="mono">{d.file || "-"}</span> {d.message}
-                  </li>
-                ))}
-              </ul>
+          {(scan.incomplete || scan.diagnostics.length > 0) && (
+            <details className="diagnostics" open={Boolean(scan.incomplete)}>
+              <summary>
+                {scan.incomplete
+                  ? `Incomplete analysis: ${plural(scan.stats.files_skipped || scan.diagnostics.length, "file")} could not be analysed — unresolved findings in skipped files remain open`
+                  : `${plural(scan.diagnostics.length, "warning")} recorded during this scan`}
+              </summary>
+              {scan.diagnostics.length > 0 && (
+                <ul>
+                  {scan.diagnostics.slice(0, 50).map((d, i) => (
+                    <li key={i}>
+                      <span className="mono">{d.file || "-"}</span> {d.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </details>
           )}
           <AttackSurface scanId={scan.id} />
@@ -235,8 +241,10 @@ function Explorer({ scan, aiEnabled, canEdit }: { scan: ScanDetail; aiEnabled: b
 
   const select = useCallback((f: Finding | null) => patch((p) => (f ? p.set("f", f.id) : p.delete("f"))), [patch]);
 
-  // keyboard: j/k to move, Escape to close the detail
-  useEffect(() => {
+  // keyboard: j/k to move, Escape to close the detail. A layout effect, because this is a native listener: a passive
+  // effect can run well after the commit under load, and a key pressed in that gap would reach the previous handler
+  // (which still sees the previous, possibly empty, list).
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [role=dialog], [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -338,7 +346,7 @@ function Explorer({ scan, aiEnabled, canEdit }: { scan: ScanDetail; aiEnabled: b
         <div className="finding-list" ref={listRef} role="listbox" aria-label="Findings" style={{ opacity: query.isPlaceholderData ? 0.6 : 1 }}>
           {query.isLoading ? (
             [0, 1, 2, 3].map((i) => (
-              <div key={i} className="finding-row">
+              <div key={i} className="finding-skeleton" aria-hidden="true">
                 <Skeleton h={44} />
               </div>
             ))

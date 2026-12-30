@@ -27,6 +27,7 @@ from securescan_server.queries import (
     weighted_risk,
 )
 from securescan_server.schemas import FindingListItem, Page, ScanDetail
+from securescan_server.service import incomplete_analysis
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
 MAX_FILE_BYTES = 1_000_000
@@ -44,6 +45,8 @@ def scan_detail(db: Session, scan: Scan) -> ScanDetail:
     d = ScanDetail.model_validate(scan)
     d.active_counts = active_counts(db, [scan.id])[scan.id]
     d.grade = scoring.grade(weighted_risk(db, [scan.id])) if scan.status == "completed" else None
+    globally_incomplete, incomplete_files = incomplete_analysis(scan.diagnostics, scan.stats)
+    d.incomplete = scan.status == "completed" and (globally_incomplete or bool(incomplete_files))
     return d
 
 
@@ -207,8 +210,8 @@ def export_scan(scan_id: str, format: str = Query(default="sarif", pattern="^(sa
         w = csv.writer(buf)
         w.writerow(["rule_id", "title", "severity", "confidence", "cwe", "file", "line", "status", "message"])
         for r in recs:
-            w.writerow([r.rule_id, r.title, SEV_LABELS[r.severity], r.confidence, r.cwe, r.file, r.line, r.status,
-                        _csv_safe(r.message)])
+            w.writerow([r.rule_id, _csv_safe(r.title), SEV_LABELS[r.severity], r.confidence, r.cwe,
+                        _csv_safe(r.file), r.line, r.status, _csv_safe(r.message)])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
     result = ScanResult(findings=findings)

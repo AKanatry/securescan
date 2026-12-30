@@ -90,6 +90,16 @@ class ProjectPatch(BaseModel):
     ai_enabled: bool | None = None
     settings: dict[str, Any] | None = None
 
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be blank")
+        return v
+
 
 class ScanSummary(ORM):
     id: str
@@ -135,6 +145,7 @@ class ScanDetail(ScanSummary):
     config: dict[str, Any]
     active_counts: dict[str, int] = Field(default_factory=dict)
     grade: str | None = None
+    incomplete: bool = False
 
 
 class SnippetIn(BaseModel):

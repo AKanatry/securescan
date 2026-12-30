@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from securescan_server import metrics
@@ -62,7 +63,11 @@ def register(body: RegisterIn, request: Request, response: Response, ctx: AppCon
     user = User(email=body.email, display_name=body.display_name.strip() or body.email.split("@")[0],
                 password_hash=hash_password(body.password), role="admin" if first else "user")
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "an account with this e-mail already exists") from None
     user.last_login_at = utcnow()
     return _issue(ctx, db, user, response)
 

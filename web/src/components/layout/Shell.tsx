@@ -26,12 +26,13 @@ const GO_KEYS: Record<string, string> = { d: "/", p: "/projects", y: "/playgroun
 export function Shell() {
   const nav = useNavigate();
   const loc = useLocation();
-  const [open, setOpen] = useState(false);
+  // the mobile navigation closes on its own when the route changes: remember where it was opened rather than reset it in an effect
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const open = openAt === loc.pathname;
+  const setOpen = (v: boolean) => setOpenAt(v ? loc.pathname : null);
   const [dialog, setDialog] = useState<"palette" | "scan" | "keys" | null>(null);
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, staleTime: 30_000 });
   const pendingG = useRef<number | null>(null);
-
-  useEffect(() => setOpen(false), [loc.pathname]);
 
   useEffect(() => {
     const typing = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], [role=dialog]");

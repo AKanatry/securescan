@@ -60,9 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_json)
 
-    db = Database(settings.database_url)
-    tokens = TokenService(settings.ensure_secret(), settings.access_token_minutes, settings.refresh_token_days)
-    executor = ScanExecutor(db, settings)
+    secret = settings.ensure_secret()
     if settings.oidc_enabled:
         if not settings.oidc_issuer.startswith("https://") and not (
                 settings.oidc_allow_insecure_http and settings.oidc_issuer.startswith("http://")):
@@ -70,6 +68,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.is_production and not settings.public_base_url:
             raise RuntimeError("SECURESCAN_PUBLIC_BASE_URL must be set to use single sign-on in production "
                                "(it builds the redirect URI registered with the identity provider)")
+    db = Database(settings.database_url)
+    tokens = TokenService(secret, settings.access_token_minutes, settings.refresh_token_days)
+    executor = ScanExecutor(db, settings)
     oidc_client = OidcClient(settings) if settings.oidc_enabled else None
     notifier = Notifier(db, settings)
     reporter = StatusReporter(db, settings)
@@ -96,9 +97,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.exception("source purge failed")
         log.info("securescan api started (env=%s, ai=%s)", settings.environment, ctx.explainer.name)
         yield
-        executor.shutdown()
-        notifier.shutdown()
-        reporter.shutdown()
+        executor.shutdown(wait=True)
+        notifier.shutdown(wait=True)
+        reporter.shutdown(wait=True)
         db.dispose()
 
     app = FastAPI(

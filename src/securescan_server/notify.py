@@ -274,8 +274,8 @@ class Notifier:
         self._pending: set[Future[None]] = set()
         self._lock = threading.Lock()
 
-    def shutdown(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+    def shutdown(self, *, wait: bool = False) -> None:
+        self._pool.shutdown(wait=wait, cancel_futures=True)
 
     @property
     def email_available(self) -> bool:

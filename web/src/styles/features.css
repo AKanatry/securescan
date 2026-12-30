@@ -89,6 +89,7 @@
 .hint { font-size: 11.5px; }
 .finding-list { overflow-y: auto; max-height: calc(100vh - 360px); min-height: 280px; padding: 6px; transition: opacity var(--dur); }
 .finding-row { display: grid; gap: 6px; width: 100%; text-align: left; padding: 12px 12px 12px 14px; border: 1px solid transparent; border-left: 3px solid var(--sev, transparent); border-radius: var(--r-md); background: none; position: relative; transition: background var(--dur) var(--ease); }
+.finding-skeleton { padding: 12px 12px 12px 14px; }
 .finding-row[data-sev="critical"] { --sev: var(--sev-critical); } .finding-row[data-sev="high"] { --sev: var(--sev-high); } .finding-row[data-sev="medium"] { --sev: var(--sev-medium); } .finding-row[data-sev="low"] { --sev: var(--sev-low); } .finding-row[data-sev="info"] { --sev: var(--sev-info); }
 .finding-row:hover { background: var(--surface-2); }
 .finding-row[data-selected] { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 35%, transparent); border-left-color: var(--sev); }

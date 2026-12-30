@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import secrets
 import warnings
 from functools import lru_cache
@@ -152,14 +153,29 @@ class Settings(BaseSettings):
         key_file = self.data_dir / ".dev_secret"
         try:
             if key_file.exists():
-                return key_file.read_text().strip()
+                existing = key_file.read_text(encoding="utf-8").strip()
+                if existing:
+                    self.secret_key = existing
+                    return existing
             self.data_dir.mkdir(parents=True, exist_ok=True)
             key = secrets.token_urlsafe(48)
-            key_file.write_text(key)
+            try:
+                with open(key_file, "x", encoding="utf-8") as fh:
+                    fh.write(key)
+                with contextlib.suppress(OSError):
+                    key_file.chmod(0o600)
+            except FileExistsError:
+                existing = key_file.read_text(encoding="utf-8").strip()
+                if existing:
+                    key = existing
+                else:
+                    key_file.write_text(key, encoding="utf-8")
+            self.secret_key = key
             return key
         except OSError:
             warnings.warn("could not persist a development secret; using an ephemeral key", stacklevel=2)
-            return secrets.token_urlsafe(48)
+            self.secret_key = secrets.token_urlsafe(48)
+            return self.secret_key
 
     @property
     def sources_dir(self) -> Path:

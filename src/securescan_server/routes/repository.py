@@ -5,7 +5,6 @@ from __future__ import annotations
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from securescan_server import quota, secretbox
@@ -16,7 +15,7 @@ from securescan_server.schemas import RepositoryIn, RepositoryOut, RepositorySca
 
 router = APIRouter(prefix="/api/projects", tags=["repository"])
 
-ACTIVE = ("queued", "running")
+ACTIVE = quota.ACTIVE_SCAN_STATUSES
 
 
 def webhook_path(project: Project) -> str:
@@ -37,16 +36,10 @@ def repository_out(ctx: AppContext, p: Project, secret: str | None = None) -> Re
 def queue_git_scan(db: Session, ctx: AppContext, p: Project, *, created_by: str | None, branch: str | None,
                    commit: str | None, label: str, audit: bool = False) -> Scan:
     """Create a queued scan of the project's repository and hand it to the workers."""
-    quota.check_scan_quota(db, ctx.settings, p.owner)
-    active = db.scalar(select(func.count()).select_from(Scan)
-                       .where(Scan.project_id == p.id, Scan.status.in_(ACTIVE))) or 0
-    if active >= ctx.settings.max_active_scans_per_project:
-        raise HTTPException(429, "too many scans are already queued for this project", headers={"Retry-After": "30"})
     scan = Scan(project_id=p.id, created_by_id=created_by, status="queued", source_type="git",
                 branch=branch or p.repo_branch, commit_sha=commit, label=label[:200],
                 config={"audit": True} if audit else {})
-    db.add(scan)
-    db.commit()
+    quota.admit_scan(db, ctx.settings, p.id, p.owner_id, scan)
     ctx.executor.submit(scan.id)
     return scan
 
@@ -69,7 +62,7 @@ def set_repository(project_id: str, body: RepositoryIn, user: User = Depends(cur
             if not url.lower().startswith(("https://", "http://")):
                 raise HTTPException(422, "an access token can only be used with an http(s) repository")
             try:
-                p.repo_token = secretbox.seal(ctx.settings.secret_key, body.token)
+                p.repo_token = secretbox.seal(ctx.settings.ensure_secret(), body.token)
             except secretbox.SecretBoxError as exc:
                 raise HTTPException(422, str(exc)) from exc
         else:

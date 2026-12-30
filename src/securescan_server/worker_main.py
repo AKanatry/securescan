@@ -106,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    settings.ensure_secret()
     db = Database(settings.database_url)
     if settings.auto_create_schema:
         db.create_all()

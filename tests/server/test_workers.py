@@ -26,7 +26,7 @@ def settings(tmp_path) -> Settings:
         environment="test", database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", data_dir=tmp_path / "data",
         secret_key="t" * 48, scan_mode="inline", scan_workers=2, scan_executor="external", scan_lease_seconds=3,
         scan_max_attempts=2, worker_poll_seconds=0.05, log_level="WARNING", log_json=False, login_rate_limit=500,
-        max_upload_mb=2, max_extracted_mb=5, max_archive_files=200)
+        max_upload_mb=2, max_extracted_mb=5, max_archive_files=200, max_active_scans_per_project=20)
 
 
 @pytest.fixture()
@@ -51,9 +51,23 @@ def status_of(client, token, scan_id) -> dict:
     return client.get(f"/api/scans/{scan_id}", headers=auth(token)).json()
 
 
+_CREATED_EXECUTORS: list[ScanExecutor] = []
+
+
+@pytest.fixture(autouse=True)
+def _dispose_created_executors():
+    yield
+    while _CREATED_EXECUTORS:
+        ex = _CREATED_EXECUTORS.pop()
+        ex.shutdown()
+        ex.db.dispose()
+
+
 def new_executor(settings) -> ScanExecutor:
     """Another process's executor: its own database engine and its own worker id."""
-    return ScanExecutor(Database(settings.database_url), settings)
+    ex = ScanExecutor(Database(settings.database_url), settings)
+    _CREATED_EXECUTORS.append(ex)
+    return ex
 
 
 def row(client, scan_id) -> Scan:

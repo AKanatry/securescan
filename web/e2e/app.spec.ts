@@ -26,6 +26,8 @@ async function login(page: Page) {
 async function signOut(page: Page) {
   await page.getByRole("button", { name: /Account menu/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
+  // wait for the sign-out to finish: navigating away first would cancel the logout request and leave the session alive
+  await expect(page).toHaveURL(/\/login/);
 }
 
 test.describe.configure({ mode: "serial" });
@@ -300,10 +302,12 @@ test.describe("accessibility (axe, WCAG 2.1 A/AA)", () => {
       await check("project/settings (repository error)");
       await expect(page.getByRole("heading", { name: "Alerts" })).toBeVisible();
       await page.locator("#ch-url").fill("http://127.0.0.1:9/hook");
-      await page.locator("#ch-name").fill("Local test hook");
+      await page.locator("#ch-name").fill(`Local test hook (${scheme})`);
       await page.getByRole("button", { name: "Add channel" }).click();
       const channels = page.getByRole("list", { name: "Alert channels" });
-      const hook = channels.getByRole("listitem").filter({ hasText: "Local test hook" }).last(); // the dark run left one too
+      // a name of its own: the other colour scheme's run leaves its channel behind, and a positional locator would
+      // resolve to that one until the new row has rendered
+      const hook = channels.getByRole("listitem").filter({ hasText: `Local test hook (${scheme})` });
       await expect(hook).toBeVisible();
       await hook.getByRole("button", { name: /Send a test message/ }).click();
       await expect(hook.getByText(/Last delivery failed/)).toBeVisible();

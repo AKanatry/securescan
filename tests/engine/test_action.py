@@ -54,7 +54,33 @@ def test_sarif_upload_runs_after_a_failed_gate():
 
 
 # ------------------------------------------------------------------------------------ run the real script
-BASH = shutil.which("bash")
+def _find_bash() -> str | None:
+    """Return a working bash executable, skipping broken shims such as an uninitialized Windows WSL stub."""
+    candidates: list[str] = []
+    if found := shutil.which("bash"):
+        candidates.append(found)
+    if sys.platform == "win32" and (git := shutil.which("git")):
+        git_root = Path(git).resolve().parents[1]
+        for rel in ("bin/bash.exe", "usr/bin/bash.exe"):
+            p = git_root / rel
+            if p.is_file():
+                candidates.append(str(p))
+    seen: set[str] = set()
+    for cand in candidates:
+        key = os.path.normcase(os.path.abspath(cand))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            probe = subprocess.run([cand, "-c", "true"], capture_output=True, timeout=5, check=False)
+        except OSError:
+            continue
+        if probe.returncode == 0:
+            return cand
+    return None
+
+
+BASH = _find_bash()
 
 
 def _resolve(value: object, inputs: dict[str, str], base_sha: str) -> str:

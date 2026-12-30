@@ -148,11 +148,13 @@ async def create_scan(
     ctx: AppContext = Depends(get_ctx),
     db: Session = Depends(get_session, scope="function"),
 ) -> ScanDetail:
-    """Upload a ZIP of a Python code base; analysis runs in the background."""
+    """Upload a ZIP archive of source code; analysis runs in the background."""
     p = project_access(project_id, user, db, "developer")
-    quota.check_scan_quota(db, ctx.settings, p.owner)
+    project_id_val, owner_id_val = p.id, p.owner_id
+    quota.check_scan_admission(db, ctx.settings, p)
     limit = ctx.settings.max_upload_mb * 1024 * 1024
     tmp_dir = Path(tempfile.mkdtemp(prefix="ss-upload-"))
+    dest: Path | None = None
     try:
         archive = tmp_dir / "upload.zip"
         size = 0
@@ -163,19 +165,27 @@ async def create_scan(
                     raise HTTPException(413,
                                         f"upload exceeds {ctx.settings.max_upload_mb} MB")
                 out.write(chunk)
-        scan = Scan(project_id=p.id, created_by_id=user.id, status="queued", source_type="upload",
-                    label=(label or file.filename or "upload")[:200], config={"audit": True} if audit else {})
-        db.add(scan)
-        db.flush()
-        dest = ctx.settings.sources_dir / scan.id
+        extracted = tmp_dir / "extracted"
         try:
-            extract_zip(archive, dest, max_files=ctx.settings.max_archive_files,
+            extract_zip(archive, extracted, max_files=ctx.settings.max_archive_files,
                         max_total_bytes=ctx.settings.max_extracted_mb * 1024 * 1024)
         except ArchiveError as exc:
-            shutil.rmtree(dest, ignore_errors=True)
-            db.rollback()
             raise HTTPException(422, str(exc)) from exc
-        db.commit()
+        scan = Scan(project_id=project_id_val, created_by_id=user.id, status="queued", source_type="upload",
+                    label=(label or file.filename or "upload")[:200], config={"audit": True} if audit else {})
+
+        def move_sources(admitted: Scan) -> None:
+            nonlocal dest
+            dest = ctx.settings.sources_dir / admitted.id
+            ctx.settings.sources_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(extracted), str(dest))
+
+        try:
+            quota.admit_scan(db, ctx.settings, project_id_val, owner_id_val, scan, before_commit=move_sources)
+        except Exception:
+            if dest is not None:
+                shutil.rmtree(dest, ignore_errors=True)
+            raise
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     ctx.executor.submit(scan.id)

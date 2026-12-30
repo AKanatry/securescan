@@ -102,7 +102,7 @@ export function PlaygroundPage() {
   const [key, setKey] = useState("sqli");
   const [code, setCode] = useState(SAMPLES.sqli!.code);
   const [audit, setAudit] = useState(false);
-  const [selected, setSelected] = useState<number | null>(0);
+  const [pick, setPick] = useState<{ of: unknown; index: number | null } | null>(null);
   const [debounced, setDebounced] = useState(code);
   const first = useRef(true);
 
@@ -134,7 +134,9 @@ export function PlaygroundPage() {
     return m;
   }, [findings]);
 
-  useEffect(() => setSelected(findings.length ? 0 : null), [findings]);
+  // a new result set opens its first finding; a choice made on the current set is kept until the next one arrives
+  const selected = pick && pick.of === findings ? pick.index : findings.length ? 0 : null;
+  const setSelected = (index: number | null) => setPick({ of: findings, index });
   const err = q.error as ApiError | null;
 
   return (

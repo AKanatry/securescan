@@ -25,10 +25,57 @@ def _norm_finding(f: dict[str, Any]) -> dict[str, Any]:
     return f
 
 
+def _norm_path(path: str) -> str:
+    return path.replace("\\", "/").lstrip("./")
+
+
+def incomplete_analysis(
+    diagnostics: list[dict[str, Any]] | None, stats: dict[str, Any] | None = None
+) -> tuple[bool, set[str]]:
+    """Return ``(globally_incomplete, incomplete_files)`` from engine diagnostics and scan stats.
+
+    Post-scan diagnostics such as commit-status reporting notes are ignored so they do not mask real fixes.
+    """
+    globally_incomplete = False
+    files: set[str] = set()
+    for diag in diagnostics or []:
+        if not isinstance(diag, dict):
+            continue
+        msg = str(diag.get("message", ""))
+        if msg.startswith("commit status not reported:"):
+            continue
+        raw_file = str(diag.get("file", "")).strip()
+        if not raw_file or "file limit (" in msg or "path does not exist" in msg:
+            globally_incomplete = True
+        else:
+            files.add(_norm_path(raw_file))
+    if int((stats or {}).get("files_skipped", 0) or 0) > 0 and not files:
+        globally_incomplete = True
+    return globally_incomplete, files
+
+
+def _finding_files(file_path: str, traces: list[Any] | None) -> set[str]:
+    files: set[str] = set()
+    if file_path:
+        files.add(_norm_path(file_path))
+    for trace in traces or []:
+        if not isinstance(trace, dict):
+            continue
+        for step in trace.get("steps", []) or []:
+            if not isinstance(step, dict):
+                continue
+            loc = step.get("location")
+            if isinstance(loc, dict) and loc.get("file"):
+                files.add(_norm_path(str(loc["file"])))
+    return files
+
+
 def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
     """Persist engine output, carry over triage state and compute new/fixed deltas against the previous scan."""
     now = utcnow()
     project_id = scan.project_id
+    raw_diagnostics = payload.get("diagnostics", [])
+    stats = payload.get("stats", {})
 
     prev_scan_id = db.scalar(
         select(Scan.id)
@@ -51,6 +98,7 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
         f = _norm_finding(raw)
         fp = f["fingerprint"]
         state = states.get(fp)
+        prev_status = state.status if state is not None else None
         status = "open"
         if state is None:
             state = FindingState(project_id=project_id, fingerprint=fp, first_seen_at=now)
@@ -65,7 +113,8 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
         state.last_seen_at = now
         state.rule_id, state.title = f["rule_id"], f["title"][:200]
         state.severity, state.file = f["severity_value"], f["location"]["file"][:1000]
-        is_new = fp not in prev_fps
+        # A finding that remained open across a prior incomplete scan is not "new" when its file parses again.
+        is_new = fp not in prev_fps and (prev_status is None or prev_status == "fixed")
         seen.add(fp)
         prio, _ = scoring.priority(f)
         loc = f["location"]
@@ -85,25 +134,41 @@ def ingest_result(db: Session, scan: Scan, payload: dict[str, Any]) -> None:
             weighted[f["severity_value"]] += scoring.CONFIDENCE_FACTOR[f["confidence_value"]]
     db.add_all(records)
 
-    # findings of the previous scan that vanished are "fixed" (only meaningful between full code-base scans)
+    # Active findings missing from a later full scan are "fixed" only if this scan could actually analyze their files.
     fixed = 0
-    if scan.source_type in FULL_SCAN_TYPES:
-        for fp in prev_fps - seen:
-            st = states.get(fp)
-            if st is not None and st.status in ACTIVE_STATUSES:
-                st.status = "fixed"
-                st.fixed_at = now
-                fixed += 1
-                db.add(TriageEvent(project_id=project_id, fingerprint=fp, user_id=None,
-                                   from_status="open", to_status="fixed", note="no longer detected"))
+    globally_incomplete, incomplete_files = incomplete_analysis(raw_diagnostics, stats)
+    if scan.source_type in FULL_SCAN_TYPES and prev_scan_id is not None and not globally_incomplete:
+        missing_active = [fp for fp, st in states.items() if fp not in seen and st.status in ACTIVE_STATUSES]
+        dep_files: dict[str, set[str]] = {}
+        if missing_active and incomplete_files:
+            rows = db.execute(
+                select(FindingRecord.fingerprint, FindingRecord.file, FindingRecord.traces)
+                .join(Scan, Scan.id == FindingRecord.scan_id)
+                .where(FindingRecord.project_id == project_id, FindingRecord.fingerprint.in_(missing_active))
+                .order_by(Scan.created_at.desc())
+            )
+            for fp, rfile, rtraces in rows:
+                if fp not in dep_files:
+                    dep_files[fp] = _finding_files(rfile, rtraces)
+        for fp in missing_active:
+            st = states[fp]
+            affected = dep_files.get(fp) or ({_norm_path(st.file)} if st.file else set())
+            if incomplete_files and affected & incomplete_files:
+                continue
+            old_status = st.status
+            st.status = "fixed"
+            st.fixed_at = now
+            fixed += 1
+            db.add(TriageEvent(project_id=project_id, fingerprint=fp, user_id=None,
+                               from_status=old_status, to_status="fixed", note="no longer detected"))
 
     scan.counts = {s.label: counts.get(s.label, 0) for s in sorted(Severity, reverse=True)}
     scan.total_findings = len(records)
     scan.new_count = new_count if prev_scan_id else len(records)
     scan.fixed_count = fixed
     scan.suppressed = int(payload.get("suppressed", 0))
-    scan.stats = payload.get("stats", {})
-    scan.diagnostics = payload.get("diagnostics", [])[:200]
+    scan.stats = stats
+    scan.diagnostics = raw_diagnostics[:200]
     scan.entry_points = payload.get("entry_points", [])[:2000]
     scan.risk_score = scoring.risk_score(weighted)
 

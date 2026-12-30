@@ -136,8 +136,8 @@ class StatusReporter:
         self._pending: set[Future[None]] = set()
         self._lock = threading.Lock()
 
-    def shutdown(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+    def shutdown(self, *, wait: bool = False) -> None:
+        self._pool.shutdown(wait=wait, cancel_futures=True)
 
     def scan_started(self, scan_id: str) -> None:
         self._submit(scan_id, "start")
@@ -181,7 +181,7 @@ class StatusReporter:
             if not _SHA.match(sha):
                 return False  # a failure before the commit was known has nothing to attach a status to
             remote = parse_remote(project.repo_url, self.settings)
-            token = secretbox.unseal(self.settings.secret_key, project.repo_token)
+            token = secretbox.unseal(self.settings.ensure_secret(), project.repo_token)
             if remote is None or token is None:
                 self._note(s, scan, "commit status not reported: " + (
                     "the repository host is not supported" if remote is None else "the stored token cannot be read"))

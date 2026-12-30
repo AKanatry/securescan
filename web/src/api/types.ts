@@ -43,6 +43,7 @@ export interface ScanDetail extends ScanSummary {
   project_id: string;
   stats: {
     files_scanned?: number;
+    files_skipped?: number;
     lines_of_code?: number;
     functions_analyzed?: number;
     duration_ms?: number;
@@ -53,6 +54,7 @@ export interface ScanDetail extends ScanSummary {
   config: Record<string, unknown>;
   active_counts: Counts;
   grade: string | null;
+  incomplete?: boolean;
 }
 
 export interface Repository {

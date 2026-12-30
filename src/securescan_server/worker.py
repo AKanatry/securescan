@@ -146,11 +146,11 @@ class ScanExecutor:
         for sid in queued:
             self.submit(sid)
 
-    def shutdown(self) -> None:
+    def shutdown(self, *, wait: bool = False) -> None:
         with self._lock:
             for p in self._procs.values():
                 p.kill()
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        self._pool.shutdown(wait=wait, cancel_futures=True)
 
     def submit(self, scan_id: str) -> None:
         """A scan was queued. Locally it is started now; with external workers they will find it in the database."""
@@ -275,7 +275,7 @@ class ScanExecutor:
             raise RuntimeError("the project no longer has a repository configured")
         token = None
         if sealed_token:
-            token = secretbox.unseal(self.settings.secret_key, sealed_token)
+            token = secretbox.unseal(self.settings.ensure_secret(), sealed_token)
             if token is None:
                 raise RuntimeError("the stored access token cannot be read (the server's secret key changed): enter it again")
 

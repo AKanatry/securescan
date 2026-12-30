@@ -52,7 +52,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   }, [all, q]);
 
   useEffect(() => inputRef.current?.focus(), []);
-  useEffect(() => setIdx(0), [q]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -69,7 +68,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           <input
             ref={inputRef}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setIdx(0); // a new query starts at its first result
+            }}
             placeholder="Jump to a project or run a command…"
             aria-label="Search commands"
             role="combobox"

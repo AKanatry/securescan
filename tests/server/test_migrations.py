@@ -35,14 +35,21 @@ def _cfg() -> Config:
 def test_upgrade_creates_every_table_and_matches_models(db_url):
     command.upgrade(_cfg(), "head")
     engine = create_engine(db_url)
-    tables = set(inspect(engine).get_table_names())
-    assert {"users", "projects", "scans", "findings", "finding_states", "triage_events", "refresh_tokens"} <= tables
-    with engine.connect() as conn:
-        diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
-    assert diff == [], f"models and migrations have drifted: {diff}"
+    try:
+        tables = set(inspect(engine).get_table_names())
+        assert {"users", "projects", "scans", "findings", "finding_states", "triage_events", "refresh_tokens"} <= tables
+        with engine.connect() as conn:
+            diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
+        assert diff == [], f"models and migrations have drifted: {diff}"
+    finally:
+        engine.dispose()
 
 
 def test_downgrade_to_base_removes_everything(db_url):
     command.upgrade(_cfg(), "head")
     command.downgrade(_cfg(), "base")
-    assert set(inspect(create_engine(db_url)).get_table_names()) <= {"alembic_version"}
+    engine = create_engine(db_url)
+    try:
+        assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
+    finally:
+        engine.dispose()

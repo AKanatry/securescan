@@ -597,7 +597,13 @@ class TestStartupChecks:
     def test_production_with_a_public_url_starts(self, tmp_path):
         app = create_app(self.make(tmp_path, environment="production", oidc_issuer="https://idp.example",
                                    public_base_url="https://scan.example.com"))
-        assert app.state.ctx.oidc.issuer == "https://idp.example"
+        try:
+            assert app.state.ctx.oidc.issuer == "https://idp.example"
+        finally:
+            app.state.ctx.executor.shutdown()
+            app.state.ctx.notifier.shutdown()
+            app.state.ctx.reporter.shutdown()
+            app.state.ctx.db.dispose()
 
     def test_the_public_url_decides_the_redirect_uri(self, client, flow):
         client.app.state.ctx.settings.public_base_url = "https://scan.example.com/"
