@@ -318,11 +318,15 @@ NotifyTrigger = Literal["new_findings", "grade_drop", "scan_failed"]
 SeverityName = Literal["info", "low", "medium", "high", "critical"]
 
 
+def _default_triggers() -> list[NotifyTrigger]:
+    return ["new_findings", "grade_drop", "scan_failed"]
+
+
 class ChannelIn(BaseModel):
     kind: NotifyKind
     name: str = Field(default="", max_length=80)
     target: str = Field(default="", max_length=500)  # the incoming-webhook / endpoint URL (not used for e-mail)
-    triggers: list[NotifyTrigger] = Field(default_factory=lambda: ["new_findings", "grade_drop", "scan_failed"])
+    triggers: list[NotifyTrigger] = Field(default_factory=_default_triggers)
     min_severity: SeverityName = "high"
 
 

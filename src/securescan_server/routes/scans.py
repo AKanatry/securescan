@@ -8,7 +8,7 @@ import json
 import posixpath
 import shutil
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_, select
@@ -76,7 +76,7 @@ def delete_scan(scan_id: str, user: User = Depends(current_user), ctx: AppContex
     shutil.rmtree(ctx.settings.sources_dir / scan.id, ignore_errors=True)  # the DB row's id, not the URL value
 
 
-SORTS = {
+SORTS: dict[str, tuple[Any, ...]] = {
     "priority": (FindingRecord.priority.desc(), FindingRecord.file, FindingRecord.line),
     "severity": (FindingRecord.severity.desc(), FindingRecord.priority.desc(), FindingRecord.file),
     "file": (FindingRecord.file, FindingRecord.line),

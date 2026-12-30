@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     max_body = (settings.max_upload_mb + 2) * 1024 * 1024
 
     @app.middleware("http")
-    async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def request_context(request: Request, call_next):
         rid = request.headers.get("x-request-id", "")
         rid = rid if _REQ_ID.match(rid) else uuid.uuid4().hex
         token = request_id_var.set(rid)

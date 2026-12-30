@@ -109,8 +109,9 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_sess
                            .where(FindingState.project_id.in_(pids), FindingState.status == "fixed",
                                   FindingState.fixed_at.is_not(None))).all()
         if pairs:
-            days = [max((b - a) / timedelta(days=1), 0.0) for a, b in pairs]
-            mttf = round(sum(days) / len(days), 2)
+            days = [max((b - a) / timedelta(days=1), 0.0) for a, b in pairs if a is not None and b is not None]
+            if days:
+                mttf = round(sum(days) / len(days), 2)
     queue: list[QueueItem] = []
     owasp: list[dict] = []
     if latest_ids:

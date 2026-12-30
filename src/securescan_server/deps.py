@@ -106,7 +106,7 @@ def project_access(project_id: str, user: User, db: Session, need: str = "viewer
     return project
 
 
-def accessible_projects(user: User):  # type: ignore[no-untyped-def]
+def accessible_projects(user: User):
     """A ``select(Project)`` limited to the projects the user owns, belongs to, or (admin) all of them."""
     stmt = select(Project)
     if user.role != "admin":

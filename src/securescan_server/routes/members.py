@@ -25,7 +25,7 @@ router = APIRouter(tags=["members"])
 MAX_MEMBERS = 50
 
 
-def _out(user: User, role: str, created_at=None) -> MemberOut:  # type: ignore[no-untyped-def]
+def _out(user: User, role: str, created_at=None) -> MemberOut:
     return MemberOut(user_id=user.id, email=user.email, display_name=user.display_name, role=role,
                      added_at=created_at)
 

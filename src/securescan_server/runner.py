@@ -30,6 +30,8 @@ def run_scan(root: Path, config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _limit_memory(megabytes: int) -> None:
+    if sys.platform == "win32":
+        return
     try:
         import resource  # POSIX only
 
