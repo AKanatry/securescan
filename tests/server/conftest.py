@@ -91,6 +91,15 @@ def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def replace_cookie(client: TestClient, name: str, value: str, path: str) -> None:
+    """Swap a cookie the server set. ``cookies.set`` alone adds a second one under another domain: both are then sent,
+    and which one the server reads depends on the HTTP client's version."""
+    if client.cookies.get(name) is not None:
+        client.cookies.delete(name)
+    client.cookies.set(name, value, path=path)
+    assert [c.value for c in client.cookies.jar if c.name == name] == [value]
+
+
 @pytest.fixture()
 def user_token(client: TestClient) -> str:
     return register(client)["access_token"]

@@ -9,7 +9,7 @@ import pytest
 
 from securescan_server.archive import ArchiveError, extract_zip
 from securescan_server.security import hash_password, password_problems, verify_password
-from tests.server.conftest import VULN_APP, auth, make_zip, register, upload, wait_for_scan
+from tests.server.conftest import VULN_APP, auth, make_zip, register, replace_cookie, upload, wait_for_scan
 
 
 class TestAuth:
@@ -55,13 +55,13 @@ class TestAuth:
         r2 = client.post("/api/auth/refresh", headers={"X-Requested-With": "securescan"})
         assert r2.status_code == 200 and client.cookies.get("ss_refresh") != old_cookie
         # replaying the already-rotated token revokes the whole family
-        client.cookies.set("ss_refresh", old_cookie, path="/api/auth")
+        replace_cookie(client, "ss_refresh", old_cookie, path="/api/auth")
         assert client.post("/api/auth/refresh", headers={"X-Requested-With": "securescan"}).status_code == 401
         client.cookies.clear()
 
     def test_access_token_cannot_be_used_as_refresh_and_vice_versa(self, client):
         tok = register(client)
-        client.cookies.set("ss_refresh", tok["access_token"], path="/api/auth")
+        replace_cookie(client, "ss_refresh", tok["access_token"], path="/api/auth")
         assert client.post("/api/auth/refresh", headers={"X-Requested-With": "securescan"}).status_code == 401
         refresh = client.post("/api/auth/login", json={"email": "alice@example.com",
                                                        "password": "correct horse battery"})

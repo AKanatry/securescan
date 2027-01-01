@@ -22,7 +22,7 @@ from securescan_server import oidc
 from securescan_server.config import Settings
 from securescan_server.main import create_app
 from securescan_server.models import RefreshToken, User
-from tests.server.conftest import auth, register
+from tests.server.conftest import auth, register, replace_cookie
 
 CLIENT_ID = "securescan-test"
 CLIENT_SECRET = "s3cr3t-client-secret-for-the-tests-0123456789"
@@ -257,7 +257,7 @@ class TestStateAndReplay:
         _, q, raw = flow.start()
         forged = pyjwt.encode({"state": q["state"], "nonce": q["nonce"], "verifier": "x", "return_to": "/", "sub": "oidc",
                                "typ": "oidc_state", "jti": "a", "exp": int(time.time()) + 600}, "another-secret" * 4, algorithm="HS256")
-        client.cookies.set("ss_oidc", forged, path="/api/auth/oidc")
+        replace_cookie(client, "ss_oidc", forged, path="/api/auth/oidc")
         code = flow.idp.grant(raw, flow.idp.sign(flow.idp.claims(q["nonce"])))
         r = client.get("/api/auth/oidc/callback", params={"code": code, "state": q["state"]}, follow_redirects=False)
         assert error_of(r) == "invalid_state"
@@ -265,7 +265,7 @@ class TestStateAndReplay:
     def test_expired_state_cookie(self, flow, client):
         _, q, raw = flow.start()
         old = client.app.state.ctx.tokens.sign_state({"state": q["state"], "nonce": q["nonce"], "verifier": "x", "return_to": "/"}, minutes=-5)
-        client.cookies.set("ss_oidc", old, path="/api/auth/oidc")
+        replace_cookie(client, "ss_oidc", old, path="/api/auth/oidc")
         code = flow.idp.grant(raw, flow.idp.sign(flow.idp.claims(q["nonce"])))
         r = client.get("/api/auth/oidc/callback", params={"code": code, "state": q["state"]}, follow_redirects=False)
         assert error_of(r) == "invalid_state"
